@@ -623,7 +623,7 @@ async function main() {
     options: [
       { value: 'hosting-netlify', label: 'Netlify', hint: 'Netlify adapter' },
       { value: 'hosting-cloudflare', label: 'Cloudflare Pages', hint: 'Cloudflare Pages adapter' },
-      { value: 'none', label: 'None / I\'ll configure later' },
+      { value: 'none', label: "None / I'll configure later" },
     ],
   });
   handleCancel(hosting);
@@ -754,7 +754,7 @@ async function main() {
       s.stop('Files scaffolded.');
 
       s.start('Initialising git repository ...');
-      initGitRepo(targetDir);
+      initGitRepo(targetDir, null);
       s.stop('Git repository initialised.');
     } catch (err) {
       s.stop('Scaffolding failed.');
