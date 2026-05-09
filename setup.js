@@ -1,0 +1,829 @@
+#!/usr/bin/env node
+/**
+ * setup.js - Interactive Astro project scaffolder
+ * Run with: node setup.js
+ */
+
+import {
+  intro,
+  outro,
+  text,
+  select,
+  multiselect,
+  confirm,
+  spinner,
+  note,
+  cancel,
+  isCancel,
+} from '@clack/prompts';
+import { readFileSync, existsSync, mkdirSync, copyFileSync, writeFileSync } from 'fs';
+import { spawnSync } from 'child_process';
+import { resolve, dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+import 'dotenv/config';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function loadFeatures() {
+  const raw = readFileSync(resolve(__dirname, 'features.config.json'), 'utf8');
+  return JSON.parse(raw).features;
+}
+
+function slugify(value) {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9-]/g, '');
+}
+
+function validateProjectName(value) {
+  if (!value || value.trim().length === 0) return 'Project name is required.';
+  const slug = slugify(value);
+  if (slug.length === 0) return 'Name must contain at least one alphanumeric character.';
+  return undefined;
+}
+
+function bail(message) {
+  cancel(message || 'Setup cancelled.');
+  process.exit(0);
+}
+
+function handleCancel(value, message) {
+  if (isCancel(value)) bail(message);
+}
+
+// ---------------------------------------------------------------------------
+// GitHub helpers
+// ---------------------------------------------------------------------------
+
+async function createGitHubRepo({ owner, name, description, token }) {
+  const url =
+    owner === (await getAuthenticatedUser(token))
+      ? 'https://api.github.com/user/repos'
+      : `https://api.github.com/orgs/${owner}/repos`;
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+    body: JSON.stringify({
+      name,
+      description,
+      private: false,
+      auto_init: false,
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || `GitHub API error: ${res.status}`);
+  }
+
+  return res.json();
+}
+
+async function getAuthenticatedUser(token) {
+  const res = await fetch('https://api.github.com/user', {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+  });
+  if (!res.ok) throw new Error('Failed to authenticate with GitHub. Check your GITHUB_TOKEN.');
+  const data = await res.json();
+  return data.login;
+}
+
+// ---------------------------------------------------------------------------
+// Scaffolding helpers
+// ---------------------------------------------------------------------------
+
+function ensureDir(dir) {
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+}
+
+function copyTemplate(src, dest) {
+  if (existsSync(src)) {
+    ensureDir(dirname(dest));
+    copyFileSync(src, dest);
+  }
+}
+
+function writeFile(filePath, content) {
+  ensureDir(dirname(filePath));
+  writeFileSync(filePath, content, 'utf8');
+}
+
+/**
+ * Scaffold project files into the target directory.
+ */
+function scaffoldProject(targetDir, selections) {
+  const { projectName, description, hosting, features, analytics, useCms } = selections;
+
+  ensureDir(targetDir);
+
+  // -- package.json --------------------------------------------------------
+  const pkgDeps = {};
+  const pkgDevDeps = {};
+
+  // Immutable packages
+  const allFeatures = loadFeatures();
+  const immutable = allFeatures.filter((f) => f.immutable);
+  for (const f of immutable) {
+    for (const p of f.packages) pkgDeps[p] = 'latest';
+    for (const p of f.devPackages) pkgDevDeps[p] = 'latest';
+  }
+
+  // Optional selected packages
+  const selectedIds = new Set([
+    ...features,
+    ...(analytics || []),
+    ...(useCms ? ['cms-emdash'] : []),
+    ...(hosting && hosting !== 'none' ? [hosting] : []),
+  ]);
+
+  for (const id of selectedIds) {
+    const feat = allFeatures.find((f) => f.id === id);
+    if (!feat) continue;
+    for (const p of feat.packages) pkgDeps[p] = 'latest';
+    for (const p of feat.devPackages) pkgDevDeps[p] = 'latest';
+  }
+
+  const pkg = {
+    name: projectName,
+    version: '0.1.0',
+    description,
+    type: 'module',
+    scripts: {
+      dev: 'astro dev',
+      build: 'astro check && astro build',
+      preview: 'astro preview',
+      check: 'astro check',
+      test: 'vitest run',
+    },
+    dependencies: sortObject(pkgDeps),
+    devDependencies: sortObject(pkgDevDeps),
+  };
+
+  writeFile(join(targetDir, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
+
+  // -- .env.example --------------------------------------------------------
+  writeFile(join(targetDir, '.env.example'), 'GITHUB_TOKEN=your_personal_access_token_here\n');
+
+  // -- .gitignore ----------------------------------------------------------
+  writeFile(
+    join(targetDir, '.gitignore'),
+    [
+      '# Dependencies',
+      'node_modules/',
+      '',
+      '# Build output',
+      'dist/',
+      '.astro/',
+      '',
+      '# Environment',
+      '.env',
+      '.env.local',
+      '',
+      '# Editor',
+      '.DS_Store',
+      '.vscode/',
+    ].join('\n') + '\n',
+  );
+
+  // -- .eslintrc.cjs -------------------------------------------------------
+  writeFile(
+    join(targetDir, '.eslintrc.cjs'),
+    `/** @type {import("eslint").Linter.Config} */
+module.exports = {
+  env: {
+    browser: true,
+    es2022: true,
+    node: true,
+  },
+  extends: ['plugin:astro/recommended'],
+  parser: '@typescript-eslint/parser',
+  parserOptions: {
+    ecmaVersion: 'latest',
+    sourceType: 'module',
+  },
+  overrides: [
+    {
+      files: ['*.astro'],
+      parser: 'astro-eslint-parser',
+      parserOptions: {
+        parser: '@typescript-eslint/parser',
+        extraFileExtensions: ['.astro'],
+      },
+    },
+  ],
+};
+`,
+  );
+
+  // -- .prettierrc ---------------------------------------------------------
+  writeFile(
+    join(targetDir, '.prettierrc'),
+    JSON.stringify(
+      {
+        semi: true,
+        singleQuote: true,
+        trailingComma: 'all',
+        printWidth: 100,
+        tabWidth: 2,
+        plugins: ['prettier-plugin-tailwindcss'],
+      },
+      null,
+      2,
+    ) + '\n',
+  );
+
+  // -- tsconfig.json -------------------------------------------------------
+  writeFile(
+    join(targetDir, 'tsconfig.json'),
+    JSON.stringify(
+      {
+        extends: 'astro/tsconfigs/strict',
+        compilerOptions: {
+          baseUrl: '.',
+          paths: {
+            '@/*': ['./src/*'],
+          },
+        },
+      },
+      null,
+      2,
+    ) + '\n',
+  );
+
+  // -- tailwind.config.mjs -------------------------------------------------
+  const twPlugins = [];
+  if (selectedIds.has('tailwind-typography')) twPlugins.push("require('@tailwindcss/typography')");
+
+  writeFile(
+    join(targetDir, 'tailwind.config.mjs'),
+    `/** @type {import('tailwindcss').Config} */
+export default {
+  content: ['./src/**/*.{astro,html,js,jsx,md,mdx,svelte,ts,tsx,vue}'],
+  theme: {
+    extend: {},
+  },
+  plugins: [${twPlugins.join(', ')}],
+};
+`,
+  );
+
+  // -- astro.config.mjs ----------------------------------------------------
+  const astroImports = [
+    "import { defineConfig } from 'astro/config';",
+    "import tailwind from '@astrojs/tailwind';",
+    "import sitemap from '@astrojs/sitemap';",
+  ];
+  const astroIntegrations = ['tailwind()', 'sitemap()'];
+  const astroExtras = [];
+
+  if (selectedIds.has('react')) {
+    astroImports.push("import react from '@astrojs/react';");
+    astroIntegrations.push('react()');
+  }
+
+  if (selectedIds.has('sentry')) {
+    astroImports.push("import sentry from '@sentry/astro';");
+    astroIntegrations.push('sentry()');
+  }
+
+  if (hosting === 'hosting-netlify') {
+    astroImports.push("import netlify from '@astrojs/netlify';");
+    astroExtras.push("  output: 'server',", "  adapter: netlify(),");
+  } else if (hosting === 'hosting-cloudflare') {
+    astroImports.push("import cloudflare from '@astrojs/cloudflare';");
+    astroExtras.push("  output: 'server',", "  adapter: cloudflare(),");
+  }
+
+  writeFile(
+    join(targetDir, 'astro.config.mjs'),
+    [
+      ...astroImports,
+      '',
+      '// https://astro.build/config',
+      'export default defineConfig({',
+      '  site: "https://example.com",',
+      `  integrations: [${astroIntegrations.join(', ')}],`,
+      ...astroExtras,
+      '});',
+      '',
+    ].join('\n'),
+  );
+
+  // -- src/config/site.config.ts -------------------------------------------
+  writeFile(
+    join(targetDir, 'src/config/site.config.ts'),
+    `export const siteConfig = {
+  name: '${projectName}',
+  description: '${description || ''}',
+  url: 'https://example.com',
+  ogImage: '/og-image.png',
+  locale: 'en-GB',
+};
+`,
+  );
+
+  // -- src/brand/tone-of-voice.md ------------------------------------------
+  writeFile(
+    join(targetDir, 'src/brand/tone-of-voice.md'),
+    `# Tone of Voice
+
+Define the brand personality and communication style for **${projectName}** here.
+
+## Voice
+
+- Clear and direct
+- Friendly but professional
+- Helpful and informative
+
+## Key Messages
+
+- Add your key brand messages here
+
+## Writing Guidelines
+
+- Use active voice
+- Keep sentences short
+- Avoid jargon
+`,
+  );
+
+  // -- src/components/Seo.astro --------------------------------------------
+  writeFile(
+    join(targetDir, 'src/components/Seo.astro'),
+    `---
+import { SeoGraph } from '@jdevalk/seo-graph';
+import { siteConfig } from '../config/site.config';
+
+interface Props {
+  title?: string;
+  description?: string;
+  image?: string;
+  canonicalUrl?: string;
+}
+
+const {
+  title = siteConfig.name,
+  description = siteConfig.description,
+  image = siteConfig.ogImage,
+  canonicalUrl = Astro.url.href,
+} = Astro.props;
+
+const fullTitle = title === siteConfig.name ? title : \`\${title} | \${siteConfig.name}\`;
+---
+
+<SeoGraph
+  title={fullTitle}
+  description={description}
+  image={new URL(image, siteConfig.url).href}
+  canonicalUrl={canonicalUrl}
+/>
+`,
+  );
+
+  // -- src/components/BaseHead.astro ----------------------------------------
+  writeFile(
+    join(targetDir, 'src/components/BaseHead.astro'),
+    `---
+import Seo from './Seo.astro';
+
+interface Props {
+  title?: string;
+  description?: string;
+  image?: string;
+}
+
+const { title, description, image } = Astro.props;
+---
+
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<Seo title={title} description={description} image={image} />
+`,
+  );
+
+  // -- src/layouts/BaseLayout.astro ----------------------------------------
+  let gaSnippet = '';
+  let gtmHeadSnippet = '';
+  let gtmBodySnippet = '';
+
+  if (selectedIds.has('analytics-ga')) {
+    const gaTemplate = join(__dirname, 'templates/analytics/ga.snippet.html');
+    if (existsSync(gaTemplate)) {
+      gaSnippet = readFileSync(gaTemplate, 'utf8').trim();
+    }
+  }
+
+  if (selectedIds.has('analytics-gtm')) {
+    const gtmTemplate = join(__dirname, 'templates/analytics/gtm.snippet.html');
+    if (existsSync(gtmTemplate)) {
+      const gtmContent = readFileSync(gtmTemplate, 'utf8').trim();
+      // Split GTM into head and body parts
+      const headMatch = gtmContent.match(/<!-- GTM Head[\s\S]*?-->([\s\S]*?)(?=<!-- GTM Body|$)/);
+      const bodyMatch = gtmContent.match(/<!-- GTM Body[\s\S]*?-->([\s\S]*)/);
+      gtmHeadSnippet = headMatch ? headMatch[1].trim() : gtmContent;
+      gtmBodySnippet = bodyMatch ? bodyMatch[1].trim() : '';
+    }
+  }
+
+  writeFile(
+    join(targetDir, 'src/layouts/BaseLayout.astro'),
+    `---
+import BaseHead from '../components/BaseHead.astro';
+
+interface Props {
+  title?: string;
+  description?: string;
+  image?: string;
+}
+
+const { title, description, image } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <BaseHead title={title} description={description} image={image} />
+${gaSnippet ? `    ${gaSnippet}\n` : ''}${gtmHeadSnippet ? `    ${gtmHeadSnippet}\n` : ''}  </head>
+  <body>
+${gtmBodySnippet ? `    ${gtmBodySnippet}\n\n` : ''}    <slot />
+  </body>
+</html>
+`,
+  );
+
+  // -- src/pages/index.astro -----------------------------------------------
+  writeFile(
+    join(targetDir, 'src/pages/index.astro'),
+    `---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { siteConfig } from '../config/site.config';
+---
+
+<BaseLayout title={siteConfig.name} description={siteConfig.description}>
+  <main class="min-h-screen flex items-center justify-center bg-white">
+    <div class="text-center px-4">
+      <h1 class="text-4xl font-bold tracking-tight text-gray-900 sm:text-6xl">
+        {siteConfig.name}
+      </h1>
+      <p class="mt-4 text-lg text-gray-600">{siteConfig.description}</p>
+    </div>
+  </main>
+</BaseLayout>
+`,
+  );
+
+  // -- public/robots.txt ---------------------------------------------------
+  writeFile(
+    join(targetDir, 'public/robots.txt'),
+    `User-agent: *
+Allow: /
+
+Sitemap: https://example.com/sitemap-index.xml
+`,
+  );
+
+  // -- Template files for optional features --------------------------------
+  // GSAP
+  if (selectedIds.has('gsap')) {
+    const gsapSrc = join(__dirname, 'templates/gsap/gsap.setup.js');
+    if (existsSync(gsapSrc)) {
+      copyTemplate(gsapSrc, join(targetDir, 'src/config/gsap.setup.js'));
+    }
+  }
+
+  // Stripe
+  if (selectedIds.has('stripe')) {
+    const stripeSrc = join(__dirname, 'templates/stripe/stripe.setup.js');
+    if (existsSync(stripeSrc)) {
+      copyTemplate(stripeSrc, join(targetDir, 'src/config/stripe.setup.js'));
+    }
+  }
+
+  // emdash CMS
+  if (useCms) {
+    const emdashSrc = join(__dirname, 'templates/emdash/emdash.setup.md');
+    if (existsSync(emdashSrc)) {
+      copyTemplate(emdashSrc, join(targetDir, 'emdash.setup.md'));
+    }
+  }
+
+  // README
+  writeFile(
+    join(targetDir, 'README.md'),
+    `# ${projectName}
+
+${description || 'An Astro-based website project.'}
+
+## Getting Started
+
+\`\`\`bash
+pnpm install
+pnpm dev
+\`\`\`
+
+## Scripts
+
+| Script | Description |
+|--------|-------------|
+| \`pnpm dev\` | Start development server |
+| \`pnpm build\` | Type-check and build for production |
+| \`pnpm preview\` | Preview production build |
+| \`pnpm check\` | Run Astro type checks |
+| \`pnpm test\` | Run Vitest tests |
+
+## Project Structure
+
+\`\`\`
+src/
+  brand/          # Tone of voice and brand documentation
+  components/     # Reusable Astro and React components
+  config/         # Global configuration and utilities
+  layouts/        # Page layout templates
+  pages/          # File-based routing
+public/           # Static assets
+\`\`\`
+
+---
+
+*Scaffolded with [astro-template](https://github.com/antlavant/astro-template)*
+`,
+  );
+}
+
+function sortObject(obj) {
+  return Object.fromEntries(Object.entries(obj).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+// ---------------------------------------------------------------------------
+// Git helpers for local scaffold
+// ---------------------------------------------------------------------------
+
+function runGit(args, cwd) {
+  const result = spawnSync('git', args, { cwd, stdio: 'pipe' });
+  if (result.status !== 0) {
+    const stderr = result.stderr ? result.stderr.toString().trim() : '';
+    throw new Error(`git ${args[0]} failed: ${stderr}`);
+  }
+}
+
+function initGitRepo(targetDir, remoteUrl) {
+  runGit(['init'], targetDir);
+  runGit(['add', '-A'], targetDir);
+  runGit(['commit', '-m', 'Initial scaffold from astro-template'], targetDir);
+  if (remoteUrl) {
+    runGit(['remote', 'add', 'origin', remoteUrl], targetDir);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+async function main() {
+  intro('Welcome to astro-template - Astro project scaffolder');
+
+  const allFeatures = loadFeatures();
+
+  // 1. Project name
+  const rawName = await text({
+    message: 'Project name',
+    placeholder: 'my-awesome-site',
+    validate: validateProjectName,
+  });
+  handleCancel(rawName);
+  const projectName = slugify(String(rawName));
+
+  // 2. Description
+  const description = await text({
+    message: 'Project description (optional)',
+    placeholder: 'A description of your project',
+  });
+  handleCancel(description);
+
+  // 3. Hosting
+  const hosting = await select({
+    message: 'Hosting provider',
+    options: [
+      { value: 'hosting-netlify', label: 'Netlify', hint: 'Netlify adapter' },
+      { value: 'hosting-cloudflare', label: 'Cloudflare Pages', hint: 'Cloudflare Pages adapter' },
+      { value: 'none', label: 'None / I\'ll configure later' },
+    ],
+  });
+  handleCancel(hosting);
+
+  // 4. Optional features (excluding hosting, analytics, cms, react-dependent if react not selected)
+  const optionalFeatures = allFeatures.filter(
+    (f) => !f.immutable && !f.hosting && !f.analytics && !f.cms,
+  );
+
+  const initialSelection = await multiselect({
+    message: 'Optional features (space to toggle)',
+    options: optionalFeatures.map((f) => ({
+      value: f.id,
+      label: f.label,
+      hint: f.hint,
+    })),
+    required: false,
+  });
+  handleCancel(initialSelection);
+
+  const hasReact = initialSelection.includes('react');
+
+  // Filter react-dependent features if react not selected and warn user
+  let features = initialSelection;
+  const reactDeps = allFeatures.filter((f) => f.requiresFeature === 'react');
+  if (!hasReact) {
+    const removed = features.filter((id) => reactDeps.some((r) => r.id === id));
+    if (removed.length > 0) {
+      features = features.filter((id) => !removed.includes(id));
+      note(
+        `Removed React-dependent features because React was not selected:\n${removed.join(', ')}`,
+        'Note',
+      );
+    }
+  }
+
+  // 5. Analytics
+  const analyticsFeatures = allFeatures.filter((f) => f.analytics && !f.cms);
+  const analytics = await multiselect({
+    message: 'Analytics and monitoring (space to toggle)',
+    options: analyticsFeatures.map((f) => ({
+      value: f.id,
+      label: f.label,
+      hint: f.hint,
+    })),
+    required: false,
+  });
+  handleCancel(analytics);
+
+  // 6. emdash CMS
+  const useCms = await confirm({
+    message: 'Include emdash CMS setup instructions?',
+    initialValue: false,
+  });
+  handleCancel(useCms);
+
+  // 7. Output method
+  const outputMethod = await select({
+    message: 'How would you like to output this project?',
+    options: [
+      { value: 'github', label: 'Create GitHub repo automatically', hint: 'Uses GITHUB_TOKEN from .env' },
+      { value: 'local', label: 'Scaffold locally (download files)' },
+    ],
+  });
+  handleCancel(outputMethod);
+
+  let githubOwner = 'antlavant';
+  let githubToken = process.env.GITHUB_TOKEN || '';
+
+  if (outputMethod === 'github') {
+    if (!githubToken) {
+      cancel('GITHUB_TOKEN not found in .env. Please add it and try again.');
+      process.exit(1);
+    }
+
+    const ownerInput = await text({
+      message: 'GitHub username or organisation to create the repo under',
+      placeholder: 'antlavant',
+      initialValue: 'antlavant',
+    });
+    handleCancel(ownerInput);
+    githubOwner = String(ownerInput).trim() || 'antlavant';
+  }
+
+  // 8. Summary
+  const allSelected = [
+    ...allFeatures.filter((f) => f.immutable).map((f) => f.label),
+    ...allFeatures
+      .filter((f) => features.includes(f.id) || analytics.includes(f.id))
+      .map((f) => f.label),
+    ...(useCms ? ['emdash CMS'] : []),
+    ...(hosting !== 'none' ? [allFeatures.find((f) => f.id === hosting)?.label ?? hosting] : []),
+  ];
+
+  note(
+    [
+      `Project name:   ${projectName}`,
+      `Description:    ${description || '(none)'}`,
+      `Hosting:        ${hosting === 'none' ? 'None' : (allFeatures.find((f) => f.id === hosting)?.label ?? hosting)}`,
+      `Output:         ${outputMethod === 'github' ? `GitHub (${githubOwner}/${projectName})` : 'Local'}`,
+      '',
+      'Features included:',
+      ...allSelected.map((l) => `  - ${l}`),
+    ].join('\n'),
+    'Summary',
+  );
+
+  const proceed = await confirm({ message: 'Confirm and proceed?', initialValue: true });
+  handleCancel(proceed);
+  if (!proceed) bail('Setup cancelled.');
+
+  // 9. Scaffold
+  const s = spinner();
+
+  if (outputMethod === 'local') {
+    const targetDir = resolve(process.cwd(), projectName);
+    s.start(`Scaffolding project into ./${projectName} ...`);
+
+    try {
+      scaffoldProject(targetDir, {
+        projectName,
+        description: String(description || ''),
+        hosting,
+        features,
+        analytics,
+        useCms,
+      });
+      s.stop('Files scaffolded.');
+
+      s.start('Initialising git repository ...');
+      initGitRepo(targetDir);
+      s.stop('Git repository initialised.');
+    } catch (err) {
+      s.stop('Scaffolding failed.');
+      cancel(err.message);
+      process.exit(1);
+    }
+
+    outro(
+      [
+        `Project ready at ./${projectName}`,
+        '',
+        'Next steps:',
+        `  cd ${projectName}`,
+        '  pnpm install',
+        '  pnpm dev',
+      ].join('\n'),
+    );
+  } else {
+    // GitHub
+    s.start('Creating GitHub repository ...');
+    let repoData;
+    try {
+      repoData = await createGitHubRepo({
+        owner: githubOwner,
+        name: projectName,
+        description: String(description || ''),
+        token: githubToken,
+      });
+      s.stop(`Repository created: ${repoData.html_url}`);
+    } catch (err) {
+      s.stop('Failed to create repository.');
+      cancel(err.message);
+      process.exit(1);
+    }
+
+    s.start('Scaffolding and pushing project files ...');
+    try {
+      const targetDir = resolve(process.cwd(), projectName);
+      scaffoldProject(targetDir, {
+        projectName,
+        description: String(description || ''),
+        hosting,
+        features,
+        analytics,
+        useCms,
+      });
+      initGitRepo(targetDir, repoData.clone_url.replace('https://', `https://${githubToken}@`));
+      runGit(['push', '-u', 'origin', 'main'], targetDir);
+      s.stop('Files pushed to GitHub.');
+    } catch (err) {
+      s.stop('Push failed.');
+      cancel(err.message);
+      process.exit(1);
+    }
+
+    outro(
+      [
+        `Repository live at: ${repoData.html_url}`,
+        '',
+        'Next steps:',
+        `  git clone ${repoData.clone_url} && cd ${projectName}`,
+        '  pnpm install',
+        '  pnpm dev',
+      ].join('\n'),
+    );
+  }
+}
+
+main().catch((err) => {
+  cancel(err.message || 'Unexpected error occurred.');
+  process.exit(1);
+});

@@ -1,0 +1,247 @@
+{
+  "features": [
+    {
+      "id": "astro",
+      "label": "Astro",
+      "hint": "Site framework and build runtime",
+      "immutable": true,
+      "packages": ["astro"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "tailwind",
+      "label": "Tailwind CSS",
+      "hint": "Utility-first styling framework",
+      "immutable": true,
+      "packages": ["@astrojs/tailwind", "tailwindcss"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "sitemap",
+      "label": "Sitemap",
+      "hint": "Automatic sitemap generation via @astrojs/sitemap",
+      "immutable": true,
+      "packages": ["@astrojs/sitemap"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "typescript",
+      "label": "TypeScript",
+      "hint": "Type checking via @astrojs/check and typescript",
+      "immutable": true,
+      "packages": [],
+      "devPackages": ["@astrojs/check", "typescript"],
+      "templateDir": null
+    },
+    {
+      "id": "eslint-prettier",
+      "label": "ESLint + Prettier",
+      "hint": "Code quality and formatting",
+      "immutable": true,
+      "packages": [],
+      "devPackages": ["eslint", "prettier", "eslint-plugin-astro", "prettier-plugin-tailwindcss"],
+      "templateDir": null
+    },
+    {
+      "id": "seo-graph",
+      "label": "SEO Graph",
+      "hint": "SEO structured data via @jdevalk/seo-graph",
+      "immutable": true,
+      "packages": ["@jdevalk/seo-graph"],
+      "devPackages": [],
+      "templateDir": "templates/seo"
+    },
+    {
+      "id": "vitest",
+      "label": "Vitest + jsdom",
+      "hint": "Testing framework with DOM environment",
+      "immutable": true,
+      "packages": [],
+      "devPackages": ["vitest", "jsdom"],
+      "templateDir": null
+    },
+    {
+      "id": "react",
+      "label": "React",
+      "hint": "Add React support (SPA components, hooks etc.)",
+      "immutable": false,
+      "packages": ["react", "react-dom", "@astrojs/react"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "react-router",
+      "label": "React Router",
+      "hint": "Client-side routing with react-router-dom (requires React)",
+      "immutable": false,
+      "requiresFeature": "react",
+      "packages": ["react-router-dom"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "tailwind-typography",
+      "label": "Tailwind Typography",
+      "hint": "Tailwind Typography plugin for rich-text content",
+      "immutable": false,
+      "packages": ["@tailwindcss/typography"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "gsap",
+      "label": "GSAP",
+      "hint": "GSAP Animation library - industry standard for performant, complex animations",
+      "immutable": false,
+      "packages": ["gsap"],
+      "devPackages": [],
+      "templateDir": "templates/gsap"
+    },
+    {
+      "id": "framer-motion",
+      "label": "Framer Motion",
+      "hint": "Framer Motion animation library (React required)",
+      "immutable": false,
+      "requiresFeature": "react",
+      "packages": ["framer-motion"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "chartjs",
+      "label": "Chart.js",
+      "hint": "Chart.js + React bindings for data visualisation",
+      "immutable": false,
+      "packages": ["chart.js", "react-chartjs-2", "chartjs-plugin-annotation", "chartjs-adapter-date-fns"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "datatables",
+      "label": "DataTables",
+      "hint": "DataTables - advanced HTML tables with sorting, filtering and pagination",
+      "immutable": false,
+      "packages": ["datatables.net", "datatables.net-dt"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "lucide-react",
+      "label": "Lucide React",
+      "hint": "Lucide React icons (React required)",
+      "immutable": false,
+      "requiresFeature": "react",
+      "packages": ["lucide-react"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "date-fns",
+      "label": "date-fns",
+      "hint": "date-fns date utilities + timezone support",
+      "immutable": false,
+      "packages": ["date-fns", "date-fns-tz"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "stripe",
+      "label": "Stripe",
+      "hint": "Stripe client SDK for payments",
+      "immutable": false,
+      "packages": ["@stripe/stripe-js"],
+      "devPackages": [],
+      "templateDir": "templates/stripe"
+    },
+    {
+      "id": "sentry",
+      "label": "Sentry",
+      "hint": "Sentry error tracking and performance monitoring",
+      "immutable": false,
+      "packages": ["@sentry/astro"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "zxcvbn",
+      "label": "zxcvbn + tldts",
+      "hint": "Password strength estimation and TLD parsing utilities",
+      "immutable": false,
+      "packages": ["zxcvbn", "tldts"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "hosting-netlify",
+      "label": "Netlify",
+      "hint": "Netlify adapter for deployment",
+      "immutable": false,
+      "hosting": true,
+      "packages": ["@astrojs/netlify"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "hosting-cloudflare",
+      "label": "Cloudflare Pages",
+      "hint": "Cloudflare Pages adapter for deployment",
+      "immutable": false,
+      "hosting": true,
+      "packages": ["@astrojs/cloudflare"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "cms-emdash",
+      "label": "emdash CMS",
+      "hint": "emdash CMS (https://github.com/emdash-cms/emdash/) - scaffolds config and setup instructions",
+      "immutable": false,
+      "cms": true,
+      "packages": [],
+      "devPackages": [],
+      "templateDir": "templates/emdash"
+    },
+    {
+      "id": "analytics-ga",
+      "label": "Google Analytics (GA4)",
+      "hint": "Injects the GA4 script tag into your base layout",
+      "immutable": false,
+      "analytics": true,
+      "packages": [],
+      "devPackages": [],
+      "templateDir": "templates/analytics"
+    },
+    {
+      "id": "analytics-gtm",
+      "label": "Google Tag Manager",
+      "hint": "Injects the GTM script tag into your base layout",
+      "immutable": false,
+      "analytics": true,
+      "packages": [],
+      "devPackages": [],
+      "templateDir": "templates/analytics"
+    },
+    {
+      "id": "posthog",
+      "label": "PostHog",
+      "hint": "PostHog product analytics",
+      "immutable": false,
+      "analytics": true,
+      "packages": ["posthog-js"],
+      "devPackages": [],
+      "templateDir": null
+    },
+    {
+      "id": "canvas-confetti",
+      "label": "Canvas Confetti",
+      "hint": "Canvas Confetti effects",
+      "immutable": false,
+      "packages": ["canvas-confetti"],
+      "devPackages": [],
+      "templateDir": null
+    }
+  ]
+}
