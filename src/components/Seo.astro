@@ -1,27 +1,26 @@
 ---
-import { SeoGraph } from '@jdevalk/seo-graph';
+import Seo from '@jdevalk/astro-seo-graph/Seo.astro';
 import { siteConfig } from '../config/site.config';
 
 interface Props {
   title?: string;
   description?: string;
   image?: string;
-  canonicalUrl?: string;
 }
 
 const {
   title = siteConfig.name,
   description = siteConfig.description,
   image = siteConfig.ogImage,
-  canonicalUrl = Astro.url.href,
 } = Astro.props;
 
 const fullTitle = title === siteConfig.name ? title : `${title} | ${siteConfig.name}`;
 ---
 
-<SeoGraph
-  title={fullTitle}
+<Seo
+  title={title === siteConfig.name ? undefined : title}
+  titleTemplate={`%s | ${siteConfig.name}`}
   description={description}
-  image={new URL(image, siteConfig.url).href}
-  canonicalUrl={canonicalUrl}
+  ogImage={new URL(image, siteConfig.url).href}
+  siteName={siteConfig.name}
 />

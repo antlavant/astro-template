@@ -78,7 +78,7 @@ async function createGitHubRepo({ owner, name, description, token }) {
     body: JSON.stringify({
       name,
       description,
-      private: false,
+      private: true,
       auto_init: false,
     }),
   });
@@ -136,15 +136,38 @@ function scaffoldProject(targetDir, selections) {
   const pkgDeps = {};
   const pkgDevDeps = {};
 
-  // Immutable packages
-  const allFeatures = loadFeatures();
-  const immutable = allFeatures.filter((f) => f.immutable);
-  for (const f of immutable) {
-    for (const p of f.packages) pkgDeps[p] = 'latest';
-    for (const p of f.devPackages) pkgDevDeps[p] = 'latest';
-  }
+  // Pinned versions for Astro 6 compatibility.
+  // Packages that aren't listed here default to 'latest'.
+  const versionOverrides = {
+    astro: '^6.4.6',
+    '@astrojs/sitemap': '^3.7.0',
+    '@astrojs/netlify': '^7.0.0',
+    '@astrojs/cloudflare': '^12.0.0',
+    '@astrojs/react': '^5.0.0',
+    '@astrojs/check': '^0.9.0',
+    '@jdevalk/astro-seo-graph': '^2.0.0',
+    '@tailwindcss/vite': '^4.0.0',
+    tailwindcss: '^4.0.0',
+    '@tailwindcss/typography': '^0.5.0',
+    typescript: '^5.9.0',
+    eslint: '^9.39.0',
+    prettier: '^3.8.0',
+    'eslint-plugin-astro': '^1.7.0',
+    'prettier-plugin-tailwindcss': '^0.6.0',
+    vitest: '^1.6.0',
+    jsdom: '^24.1.0',
+    react: '^19.0.0',
+    'react-dom': '^19.0.0',
+    'react-router-dom': '^7.0.0',
+    'framer-motion': '^12.0.0',
+    dotenv: '^16.6.0',
+    '@clack/prompts': '^0.9.1',
+    gsap: '^3.12.0',
+    '@sentry/astro': '^9.0.0',
+    '@stripe/stripe-js': '^5.0.0',
+    stripe: '^17.0.0',
+  };
 
-  // Optional selected packages
   const selectedIds = new Set([
     ...features,
     ...(analytics || []),
@@ -152,11 +175,20 @@ function scaffoldProject(targetDir, selections) {
     ...(hosting && hosting !== 'none' ? [hosting] : []),
   ]);
 
+  // Immutable packages
+  const allFeatures = loadFeatures();
+  const immutable = allFeatures.filter((f) => f.immutable);
+  for (const f of immutable) {
+    for (const p of f.packages) pkgDeps[p] = versionOverrides[p] || 'latest';
+    for (const p of f.devPackages) pkgDevDeps[p] = versionOverrides[p] || 'latest';
+  }
+
+  // Optional selected packages
   for (const id of selectedIds) {
     const feat = allFeatures.find((f) => f.id === id);
     if (!feat) continue;
-    for (const p of feat.packages) pkgDeps[p] = 'latest';
-    for (const p of feat.devPackages) pkgDevDeps[p] = 'latest';
+    for (const p of feat.packages) pkgDeps[p] = versionOverrides[p] || 'latest';
+    for (const p of feat.devPackages) pkgDevDeps[p] = versionOverrides[p] || 'latest';
   }
 
   const pkg = {
@@ -267,30 +299,21 @@ module.exports = {
   );
 
   // -- tailwind.config.mjs -------------------------------------------------
-  const twPlugins = [];
-  if (selectedIds.has('tailwind-typography')) twPlugins.push("require('@tailwindcss/typography')");
-
-  writeFile(
-    join(targetDir, 'tailwind.config.mjs'),
-    `/** @type {import('tailwindcss').Config} */
-export default {
-  content: ['./src/**/*.{astro,html,js,jsx,md,mdx,svelte,ts,tsx,vue}'],
-  theme: {
-    extend: {},
-  },
-  plugins: [${twPlugins.join(', ')}],
-};
-`,
-  );
+  // Tailwind 4 uses CSS-based configuration instead of a config file.
+  // The @tailwindcss/typography plugin is imported via CSS when selected.
 
   // -- astro.config.mjs ----------------------------------------------------
   const astroImports = [
     "import { defineConfig } from 'astro/config';",
-    "import tailwind from '@astrojs/tailwind';",
+    "import tailwindcss from '@tailwindcss/vite';",
     "import sitemap from '@astrojs/sitemap';",
   ];
-  const astroIntegrations = ['tailwind()', 'sitemap()'];
-  const astroExtras = [];
+  const astroIntegrations = ['sitemap()'];
+  const astroExtras = [
+    '  vite: {',
+    '    plugins: [tailwindcss()],',
+    '  },',
+  ];
 
   if (selectedIds.has('react')) {
     astroImports.push("import react from '@astrojs/react';");
@@ -367,31 +390,28 @@ Define the brand personality and communication style for **${projectName}** here
   writeFile(
     join(targetDir, 'src/components/Seo.astro'),
     `---
-import { SeoGraph } from '@jdevalk/seo-graph';
+import Seo from '@jdevalk/astro-seo-graph/Seo.astro';
 import { siteConfig } from '../config/site.config';
 
 interface Props {
   title?: string;
   description?: string;
   image?: string;
-  canonicalUrl?: string;
 }
 
 const {
   title = siteConfig.name,
   description = siteConfig.description,
   image = siteConfig.ogImage,
-  canonicalUrl = Astro.url.href,
 } = Astro.props;
-
-const fullTitle = title === siteConfig.name ? title : \`\${title} | \${siteConfig.name}\`;
 ---
 
-<SeoGraph
-  title={fullTitle}
+<Seo
+  title={title === siteConfig.name ? undefined : title}
+  titleTemplate={\`%s | \${siteConfig.name}\`}
   description={description}
-  image={new URL(image, siteConfig.url).href}
-  canonicalUrl={canonicalUrl}
+  ogImage={new URL(image, siteConfig.url).href}
+  siteName={siteConfig.name}
 />
 `,
   );
@@ -416,6 +436,16 @@ const { title, description, image } = Astro.props;
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <Seo title={title} description={description} image={image} />
 `,
+  );
+
+  // -- src/styles/global.css -----------------------------------------------
+  const cssLines = ['@import "tailwindcss";'];
+  if (selectedIds.has('tailwind-typography')) {
+    cssLines.push('@plugin "@tailwindcss/typography";');
+  }
+  writeFile(
+    join(targetDir, 'src/styles/global.css'),
+    cssLines.join('\n') + '\n',
   );
 
   // -- src/layouts/BaseLayout.astro ----------------------------------------
@@ -446,6 +476,7 @@ const { title, description, image } = Astro.props;
     join(targetDir, 'src/layouts/BaseLayout.astro'),
     `---
 import BaseHead from '../components/BaseHead.astro';
+import '../styles/global.css';
 
 interface Props {
   title?: string;
@@ -818,6 +849,17 @@ async function main() {
         `  git clone ${repoData.clone_url} && cd ${projectName}`,
         '  pnpm install',
         '  pnpm dev',
+        ...(hosting === 'hosting-netlify'
+          ? [
+              '',
+              'Netlify:',
+              `  Deploy: https://app.netlify.com/start/repos/${encodeURIComponent(githubOwner + '/' + projectName)}`,
+              '  Settings:',
+              '    Build command:     pnpm build',
+              '    Publish directory: dist',
+              '    Framework preset:  Astro',
+            ]
+          : []),
       ].join('\n'),
     );
   }

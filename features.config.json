@@ -12,9 +12,9 @@
     {
       "id": "tailwind",
       "label": "Tailwind CSS",
-      "hint": "Utility-first styling framework",
+      "hint": "Utility-first styling framework (v4 via Vite plugin)",
       "immutable": true,
-      "packages": ["@astrojs/tailwind", "tailwindcss"],
+      "packages": ["tailwindcss", "@tailwindcss/vite"],
       "devPackages": [],
       "templateDir": null
     },
@@ -48,9 +48,9 @@
     {
       "id": "seo-graph",
       "label": "SEO Graph",
-      "hint": "SEO structured data via @jdevalk/seo-graph",
+      "hint": "SEO structured data via @jdevalk/astro-seo-graph",
       "immutable": true,
-      "packages": ["@jdevalk/seo-graph"],
+      "packages": ["@jdevalk/astro-seo-graph"],
       "devPackages": [],
       "templateDir": "templates/seo"
     },

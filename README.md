@@ -85,11 +85,11 @@ These are installed in every project - no prompts:
 | Feature | Packages |
 |---------|----------|
 | Astro | `astro` |
-| Tailwind CSS | `@astrojs/tailwind`, `tailwindcss` |
+| Tailwind CSS | `tailwindcss`, `@tailwindcss/vite` |
 | Sitemap | `@astrojs/sitemap` |
 | TypeScript | `@astrojs/check`, `typescript` |
 | ESLint + Prettier | `eslint`, `prettier`, `eslint-plugin-astro`, `prettier-plugin-tailwindcss` |
-| SEO | `@jdevalk/seo-graph` |
+| SEO | `@jdevalk/astro-seo-graph` |
 | Testing | `vitest`, `jsdom` |
 
 ---
