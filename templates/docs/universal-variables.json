@@ -1,0 +1,14 @@
+{
+  "name": "{{name}}",
+  "title": "{{name}}",
+  "tagline": "",
+  "subTagline": "",
+  "description": "{{description}}",
+  "siteUrl": "{{url}}",
+  "shareImageAlt": "",
+  "themeColour": "",
+  "linkPreview": [
+    { "label": "", "data": "" },
+    { "label": "", "data": "" }
+  ]
+}

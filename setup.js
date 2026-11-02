@@ -21,6 +21,12 @@ import { spawnSync } from 'child_process';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import 'dotenv/config';
+import {
+  PROJECT_DOCS,
+  DESCRIPTION_MAX,
+  validateDescription,
+  renderProjectDocs,
+} from './lib/project-docs.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -45,6 +51,17 @@ function validateProjectName(value) {
   if (!value || value.trim().length === 0) return 'Project name is required.';
   const slug = slugify(value);
   if (slug.length === 0) return 'Name must contain at least one alphanumeric character.';
+  return undefined;
+}
+
+function validateSiteUrl(value) {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    if (!/^https?:$/.test(url.protocol)) return 'Use an http or https URL.';
+  } catch {
+    return 'Enter a full URL, like https://example.com';
+  }
   return undefined;
 }
 
@@ -128,7 +145,9 @@ function writeFile(filePath, content) {
  * Scaffold project files into the target directory.
  */
 function scaffoldProject(targetDir, selections) {
-  const { projectName, description, hosting, features, analytics, useCms } = selections;
+  const { projectName, displayName, siteUrl, description, docs, hosting, features, analytics, useCms } =
+    selections;
+  const site = siteUrl || 'https://example.com';
 
   ensureDir(targetDir);
 
@@ -340,7 +359,7 @@ module.exports = {
       '',
       '// https://astro.build/config',
       'export default defineConfig({',
-      '  site: "https://example.com",',
+      `  site: "${site}",`,
       `  integrations: [${astroIntegrations.join(', ')}],`,
       ...astroExtras,
       '});',
@@ -348,41 +367,59 @@ module.exports = {
     ].join('\n'),
   );
 
+  // -- Project docs -------------------------------------------------------
+  for (const doc of renderProjectDocs({ name: displayName, description, url: siteUrl }, docs)) {
+    writeFile(join(targetDir, doc.path), doc.content);
+  }
+
   // -- src/config/site.config.ts -------------------------------------------
+  // Reads docs/universal-variables.json when it was created, otherwise holds the same values inline.
+  const varsSource = docs.includes('variables')
+    ? "import vars from '../../docs/universal-variables.json';"
+    : `const vars = ${JSON.stringify(
+        {
+          name: displayName,
+          title: displayName,
+          tagline: '',
+          subTagline: '',
+          description,
+          siteUrl,
+          shareImageAlt: '',
+          themeColour: '',
+          linkPreview: [
+            { label: '', data: '' },
+            { label: '', data: '' },
+          ],
+        },
+        null,
+        2,
+      )};`;
+
   writeFile(
     join(targetDir, 'src/config/site.config.ts'),
-    `export const siteConfig = {
-  name: '${projectName}',
-  description: '${description || ''}',
-  url: 'https://example.com',
+    `${varsSource}
+
+const DESCRIPTION_MAX = ${DESCRIPTION_MAX};
+
+if (vars.description.length > DESCRIPTION_MAX) {
+  throw new Error(
+    \`Site description is \${vars.description.length} characters. Keep it to \${DESCRIPTION_MAX} or fewer.\`,
+  );
+}
+
+export const siteConfig = {
+  name: vars.name,
+  title: vars.title || vars.name,
+  tagline: vars.tagline,
+  subTagline: vars.subTagline,
+  description: vars.description,
+  url: vars.siteUrl || 'https://example.com',
   ogImage: '/og-image.png',
+  ogImageAlt: vars.shareImageAlt,
+  themeColour: vars.themeColour,
+  linkPreview: vars.linkPreview.filter((item) => item.label && item.data),
   locale: 'en-GB',
 };
-`,
-  );
-
-  // -- src/brand/tone-of-voice.md ------------------------------------------
-  writeFile(
-    join(targetDir, 'src/brand/tone-of-voice.md'),
-    `# Tone of Voice
-
-Define the brand personality and communication style for **${projectName}** here.
-
-## Voice
-
-- Clear and direct
-- Friendly but professional
-- Helpful and informative
-
-## Key Messages
-
-- Add your key brand messages here
-
-## Writing Guidelines
-
-- Use active voice
-- Keep sentences short
-- Avoid jargon
 `,
   );
 
@@ -400,18 +437,25 @@ interface Props {
 }
 
 const {
-  title = siteConfig.name,
+  title = siteConfig.title,
   description = siteConfig.description,
   image = siteConfig.ogImage,
 } = Astro.props;
+
+// Slack shows these as extra facts under the link preview.
+const linkPreviewMeta = siteConfig.linkPreview.flatMap((item, i) => [
+  { name: \`twitter:label\${i + 1}\`, content: item.label },
+  { name: \`twitter:data\${i + 1}\`, content: item.data },
+]);
 ---
 
 <Seo
-  title={title === siteConfig.name ? undefined : title}
-  titleTemplate={\`%s | \${siteConfig.name}\`}
+  title={title === siteConfig.title ? title : \`\${title} | \${siteConfig.name}\`}
   description={description}
   ogImage={new URL(image, siteConfig.url).href}
+  ogImageAlt={siteConfig.ogImageAlt || undefined}
   siteName={siteConfig.name}
+  extraMeta={linkPreviewMeta}
 />
 `,
   );
@@ -421,6 +465,7 @@ const {
     join(targetDir, 'src/components/BaseHead.astro'),
     `---
 import Seo from './Seo.astro';
+import { siteConfig } from '../config/site.config';
 
 interface Props {
   title?: string;
@@ -434,6 +479,7 @@ const { title, description, image } = Astro.props;
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+{siteConfig.themeColour && <meta name="theme-color" content={siteConfig.themeColour} />}
 <Seo title={title} description={description} image={image} />
 `,
   );
@@ -507,7 +553,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import { siteConfig } from '../config/site.config';
 ---
 
-<BaseLayout title={siteConfig.name} description={siteConfig.description}>
+<BaseLayout title={siteConfig.title} description={siteConfig.description}>
   <main class="min-h-screen flex items-center justify-center bg-white">
     <div class="text-center px-4">
       <h1 class="text-4xl font-bold tracking-tight text-gray-900 sm:text-6xl">
@@ -526,7 +572,7 @@ import { siteConfig } from '../config/site.config';
     `User-agent: *
 Allow: /
 
-Sitemap: https://example.com/sitemap-index.xml
+Sitemap: ${new URL('/sitemap-index.xml', site).href}
 `,
   );
 
@@ -558,7 +604,7 @@ Sitemap: https://example.com/sitemap-index.xml
   // README
   writeFile(
     join(targetDir, 'README.md'),
-    `# ${projectName}
+    `# ${displayName}
 
 ${description || 'An Astro-based website project.'}
 
@@ -583,12 +629,12 @@ pnpm dev
 
 \`\`\`
 src/
-  brand/          # Tone of voice and brand documentation
   components/     # Reusable Astro and React components
   config/         # Global configuration and utilities
   layouts/        # Page layout templates
   pages/          # File-based routing
 public/           # Static assets
+docs/             # Project docs and universal-variables.json
 \`\`\`
 
 ---
@@ -641,14 +687,42 @@ async function main() {
   handleCancel(rawName);
   const projectName = slugify(String(rawName));
 
-  // 2. Description
+  // 2. Display name
+  const rawDisplayName = await text({
+    message: 'Display name (how the brand name is written)',
+    initialValue: String(rawName).trim(),
+    validate: (value) => (value && value.trim() ? undefined : 'Display name is required.'),
+  });
+  handleCancel(rawDisplayName);
+  const displayName = String(rawDisplayName).trim();
+
+  // 3. Site URL
+  const rawSiteUrl = await text({
+    message: 'Site URL (optional)',
+    placeholder: 'https://example.com',
+    validate: validateSiteUrl,
+  });
+  handleCancel(rawSiteUrl);
+  const siteUrl = String(rawSiteUrl || '').trim().replace(/\/+$/, '');
+
+  // 4. Description
   const description = await text({
-    message: 'Project description (optional)',
+    message: `Project description (optional, ${DESCRIPTION_MAX} characters max)`,
     placeholder: 'A description of your project',
+    validate: validateDescription,
   });
   handleCancel(description);
 
-  // 3. Hosting
+  // 5. Project docs
+  const docs = await multiselect({
+    message: 'Project docs (space to toggle)',
+    options: PROJECT_DOCS.map((d) => ({ value: d.id, label: d.label, hint: d.hint })),
+    initialValues: PROJECT_DOCS.map((d) => d.id),
+    required: false,
+  });
+  handleCancel(docs);
+
+  // 6. Hosting
   const hosting = await select({
     message: 'Hosting provider',
     options: [
@@ -659,7 +733,7 @@ async function main() {
   });
   handleCancel(hosting);
 
-  // 4. Optional features (excluding hosting, analytics, cms, react-dependent if react not selected)
+  // 7. Optional features (excluding hosting, analytics, cms, react-dependent if react not selected)
   const optionalFeatures = allFeatures.filter(
     (f) => !f.immutable && !f.hosting && !f.analytics && !f.cms,
   );
@@ -691,7 +765,7 @@ async function main() {
     }
   }
 
-  // 5. Analytics
+  // 8. Analytics
   const analyticsFeatures = allFeatures.filter((f) => f.analytics && !f.cms);
   const analytics = await multiselect({
     message: 'Analytics and monitoring (space to toggle)',
@@ -704,14 +778,14 @@ async function main() {
   });
   handleCancel(analytics);
 
-  // 6. emdash CMS
+  // 9. emdash CMS
   const useCms = await confirm({
     message: 'Include emdash CMS setup instructions?',
     initialValue: false,
   });
   handleCancel(useCms);
 
-  // 7. Output method
+  // 10. Output method
   const outputMethod = await select({
     message: 'How would you like to output this project?',
     options: [
@@ -739,7 +813,7 @@ async function main() {
     githubOwner = String(ownerInput).trim() || 'antlavant';
   }
 
-  // 8. Summary
+  // 11. Summary
   const allSelected = [
     ...allFeatures.filter((f) => f.immutable).map((f) => f.label),
     ...allFeatures
@@ -752,7 +826,10 @@ async function main() {
   note(
     [
       `Project name:   ${projectName}`,
+      `Display name:   ${displayName}`,
+      `Site URL:       ${siteUrl || '(none)'}`,
       `Description:    ${description || '(none)'}`,
+      `Project docs:   ${PROJECT_DOCS.filter((d) => docs.includes(d.id)).map((d) => d.label).join(', ') || '(none)'}`,
       `Hosting:        ${hosting === 'none' ? 'None' : (allFeatures.find((f) => f.id === hosting)?.label ?? hosting)}`,
       `Output:         ${outputMethod === 'github' ? `GitHub (${githubOwner}/${projectName})` : 'Local'}`,
       '',
@@ -766,7 +843,7 @@ async function main() {
   handleCancel(proceed);
   if (!proceed) bail('Setup cancelled.');
 
-  // 9. Scaffold
+  // 12. Scaffold
   const s = spinner();
 
   if (outputMethod === 'local') {
@@ -776,7 +853,10 @@ async function main() {
     try {
       scaffoldProject(targetDir, {
         projectName,
+        displayName,
+        siteUrl,
         description: String(description || ''),
+        docs,
         hosting,
         features,
         analytics,
@@ -826,7 +906,10 @@ async function main() {
       const targetDir = resolve(process.cwd(), projectName);
       scaffoldProject(targetDir, {
         projectName,
+        displayName,
+        siteUrl,
         description: String(description || ''),
+        docs,
         hosting,
         features,
         analytics,
