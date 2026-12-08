@@ -186,12 +186,12 @@
     },
     {
       "id": "hosting-cloudflare",
-      "label": "Cloudflare Pages",
-      "hint": "Cloudflare Pages adapter for deployment",
+      "label": "Cloudflare Workers",
+      "hint": "Static site on Cloudflare Workers, with the adapter only if it needs server code",
       "immutable": false,
       "hosting": true,
-      "packages": ["@astrojs/cloudflare"],
-      "devPackages": [],
+      "packages": [],
+      "devPackages": ["wrangler"],
       "templateDir": null
     },
     {

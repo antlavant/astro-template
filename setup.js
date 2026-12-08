@@ -29,6 +29,7 @@ import {
   resolveDocIds,
   renderProjectDocs,
 } from './lib/project-docs.js';
+import { resolveVersions } from './lib/resolve-versions.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -145,8 +146,9 @@ function writeFile(filePath, content) {
 
 /**
  * Scaffold project files into the target directory.
+ * Returns warnings from version resolution, if any.
  */
-function scaffoldProject(targetDir, selections) {
+async function scaffoldProject(targetDir, selections) {
   const {
     projectName,
     displayName,
@@ -155,6 +157,7 @@ function scaffoldProject(targetDir, selections) {
     docs,
     spelling,
     hosting,
+    cloudflareServer,
     features,
     analytics,
     useCms,
@@ -167,38 +170,6 @@ function scaffoldProject(targetDir, selections) {
   const pkgDeps = {};
   const pkgDevDeps = {};
 
-  // Pinned versions for Astro 6 compatibility.
-  // Packages that aren't listed here default to 'latest'.
-  const versionOverrides = {
-    astro: '^6.4.6',
-    '@astrojs/sitemap': '^3.7.0',
-    '@astrojs/netlify': '^7.0.0',
-    '@astrojs/cloudflare': '^12.0.0',
-    '@astrojs/react': '^5.0.0',
-    '@astrojs/check': '^0.9.0',
-    '@jdevalk/astro-seo-graph': '^2.0.0',
-    '@tailwindcss/vite': '^4.0.0',
-    tailwindcss: '^4.0.0',
-    '@tailwindcss/typography': '^0.5.0',
-    typescript: '^5.9.0',
-    eslint: '^9.39.0',
-    prettier: '^3.8.0',
-    'eslint-plugin-astro': '^1.7.0',
-    'prettier-plugin-tailwindcss': '^0.6.0',
-    vitest: '^1.6.0',
-    jsdom: '^24.1.0',
-    react: '^19.0.0',
-    'react-dom': '^19.0.0',
-    'react-router-dom': '^7.0.0',
-    'framer-motion': '^12.0.0',
-    dotenv: '^16.6.0',
-    '@clack/prompts': '^0.9.1',
-    gsap: '^3.12.0',
-    '@sentry/astro': '^9.0.0',
-    '@stripe/stripe-js': '^5.0.0',
-    stripe: '^17.0.0',
-  };
-
   const selectedIds = new Set([
     ...features,
     ...(analytics || []),
@@ -210,17 +181,26 @@ function scaffoldProject(targetDir, selections) {
   const allFeatures = loadFeatures();
   const immutable = allFeatures.filter((f) => f.immutable);
   for (const f of immutable) {
-    for (const p of f.packages) pkgDeps[p] = versionOverrides[p] || 'latest';
-    for (const p of f.devPackages) pkgDevDeps[p] = versionOverrides[p] || 'latest';
+    for (const p of f.packages) pkgDeps[p] = 'latest';
+    for (const p of f.devPackages) pkgDevDeps[p] = 'latest';
   }
 
   // Optional selected packages
   for (const id of selectedIds) {
     const feat = allFeatures.find((f) => f.id === id);
     if (!feat) continue;
-    for (const p of feat.packages) pkgDeps[p] = versionOverrides[p] || 'latest';
-    for (const p of feat.devPackages) pkgDevDeps[p] = versionOverrides[p] || 'latest';
+    for (const p of feat.packages) pkgDeps[p] = 'latest';
+    for (const p of feat.devPackages) pkgDevDeps[p] = 'latest';
   }
+  if (cloudflareServer) pkgDeps['@astrojs/cloudflare'] = 'latest';
+
+  // Newest releases that work together, looked up now so every new repo starts current.
+  const { versions, warnings } = await resolveVersions([
+    ...Object.keys(pkgDeps),
+    ...Object.keys(pkgDevDeps),
+  ]);
+  for (const p of Object.keys(pkgDeps)) pkgDeps[p] = versions[p];
+  for (const p of Object.keys(pkgDevDeps)) pkgDevDeps[p] = versions[p];
 
   const pkg = {
     name: projectName,
@@ -233,6 +213,9 @@ function scaffoldProject(targetDir, selections) {
       preview: 'astro preview',
       check: 'astro check',
       test: 'vitest run',
+      ...(hosting === 'hosting-cloudflare'
+        ? { deploy: 'astro build && wrangler deploy', 'preview:worker': 'astro build && wrangler dev' }
+        : {}),
     },
     dependencies: sortObject(pkgDeps),
     devDependencies: sortObject(pkgDevDeps),
@@ -242,6 +225,17 @@ function scaffoldProject(targetDir, selections) {
 
   // -- .env.example --------------------------------------------------------
   writeFile(join(targetDir, '.env.example'), 'GITHUB_TOKEN=your_personal_access_token_here\n');
+
+  // -- .node-version ------------------------------------------------------
+  // Hosts such as Cloudflare and Netlify build with this Node version. Astro 7 needs 22.23.4 or newer.
+  writeFile(join(targetDir, '.node-version'), '24\n');
+
+  // -- pnpm-workspace.yaml -------------------------------------------------
+  // pnpm 11 skips install scripts unless they're allowed here.
+  writeFile(
+    join(targetDir, 'pnpm-workspace.yaml'),
+    ['allowBuilds:', '  esbuild: true', '  sharp: true', '  workerd: true', ''].join('\n'),
+  );
 
   // -- .gitignore ----------------------------------------------------------
   writeFile(
@@ -257,6 +251,9 @@ function scaffoldProject(targetDir, selections) {
       '# Environment',
       '.env',
       '.env.local',
+      '',
+      '# Cloudflare',
+      '.wrangler/',
       '',
       '# Editor',
       '.DS_Store',
@@ -359,9 +356,29 @@ module.exports = {
   if (hosting === 'hosting-netlify') {
     astroImports.push("import netlify from '@astrojs/netlify';");
     astroExtras.push("  output: 'server',", "  adapter: netlify(),");
-  } else if (hosting === 'hosting-cloudflare') {
+  } else if (hosting === 'hosting-cloudflare' && cloudflareServer) {
     astroImports.push("import cloudflare from '@astrojs/cloudflare';");
     astroExtras.push("  output: 'server',", "  adapter: cloudflare(),");
+  }
+
+  // -- wrangler.jsonc ------------------------------------------------------
+  // Static sites serve dist/ as assets. Server sites also run the adapter's worker.
+  if (hosting === 'hosting-cloudflare') {
+    const wrangler = cloudflareServer
+      ? {
+          name: projectName,
+          main: '@astrojs/cloudflare/entrypoints/server',
+          compatibility_date: new Date().toISOString().slice(0, 10),
+          compatibility_flags: ['nodejs_compat', 'global_fetch_strictly_public'],
+          assets: { binding: 'ASSETS', directory: './dist' },
+          observability: { enabled: true },
+        }
+      : {
+          name: projectName,
+          compatibility_date: new Date().toISOString().slice(0, 10),
+          assets: { directory: './dist', not_found_handling: '404-page' },
+        };
+    writeFile(join(targetDir, 'wrangler.jsonc'), JSON.stringify(wrangler, null, 2) + '\n');
   }
 
   writeFile(
@@ -657,6 +674,8 @@ docs/             # Project docs and universal-variables.json
 *Scaffolded with [astro-template](https://github.com/antlavant/astro-template)*
 `,
   );
+
+  return warnings;
 }
 
 function sortObject(obj) {
@@ -754,11 +773,20 @@ async function main() {
     message: 'Hosting provider',
     options: [
       { value: 'hosting-netlify', label: 'Netlify', hint: 'Netlify adapter' },
-      { value: 'hosting-cloudflare', label: 'Cloudflare Pages', hint: 'Cloudflare Pages adapter' },
+      { value: 'hosting-cloudflare', label: 'Cloudflare Workers', hint: 'Static by default' },
       { value: 'none', label: "None / I'll configure later" },
     ],
   });
   handleCancel(hosting);
+
+  let cloudflareServer = false;
+  if (hosting === 'hosting-cloudflare') {
+    cloudflareServer = await confirm({
+      message: 'Does this site need server-side code? (Most sites don\'t: forms, logins or APIs do.)',
+      initialValue: false,
+    });
+    handleCancel(cloudflareServer);
+  }
 
   // 7. Optional features (excluding hosting, analytics, cms, react-dependent if react not selected)
   const optionalFeatures = allFeatures.filter(
@@ -875,13 +903,14 @@ async function main() {
 
   // 12. Scaffold
   const s = spinner();
+  let versionWarnings = [];
 
   if (outputMethod === 'local') {
     const targetDir = resolve(process.cwd(), projectName);
     s.start(`Scaffolding project into ./${projectName} ...`);
 
     try {
-      scaffoldProject(targetDir, {
+      versionWarnings = await scaffoldProject(targetDir, {
         projectName,
         displayName,
         siteUrl,
@@ -889,6 +918,7 @@ async function main() {
         docs,
         spelling,
         hosting,
+        cloudflareServer,
         features,
         analytics,
         useCms,
@@ -904,6 +934,7 @@ async function main() {
       process.exit(1);
     }
 
+    if (versionWarnings.length) note(versionWarnings.join('\n'), 'Version notes');
     outro(
       [
         `Project ready at ./${projectName}`,
@@ -935,7 +966,7 @@ async function main() {
     s.start('Scaffolding and pushing project files ...');
     try {
       const targetDir = resolve(process.cwd(), projectName);
-      scaffoldProject(targetDir, {
+      versionWarnings = await scaffoldProject(targetDir, {
         projectName,
         displayName,
         siteUrl,
@@ -943,6 +974,7 @@ async function main() {
         docs,
         spelling,
         hosting,
+        cloudflareServer,
         features,
         analytics,
         useCms,
@@ -956,6 +988,7 @@ async function main() {
       process.exit(1);
     }
 
+    if (versionWarnings.length) note(versionWarnings.join('\n'), 'Version notes');
     outro(
       [
         `Repository live at: ${repoData.html_url}`,
@@ -973,6 +1006,16 @@ async function main() {
               '    Build command:     pnpm build',
               '    Publish directory: dist',
               '    Framework preset:  Astro',
+            ]
+          : []),
+        ...(hosting === 'hosting-cloudflare'
+          ? [
+              '',
+              'Cloudflare:',
+              '  Dashboard: Compute > Workers & Pages > Create application > import this repo',
+              '  Settings:',
+              '    Build command:   pnpm build',
+              '    Deploy command:  npx wrangler deploy',
             ]
           : []),
       ].join('\n'),

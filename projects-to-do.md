@@ -2,11 +2,14 @@
 
 ## Hosting
 
-- [ ] Fix the Cloudflare option: setup.js pins `@astrojs/cloudflare` ^12, which needs Astro 5, but the template uses Astro 6 (needs ^13). New Cloudflare projects will fail to install.
-- [ ] Let Cloudflare projects stay static (no adapter, no `output: 'server'`) unless they need server code. Add a wrangler config and a Cloudflare deploy hint to the setup outro, like the Netlify one.
-- [ ] Rename "Cloudflare Pages" to Cloudflare Workers, which Cloudflare now recommends for new sites.
+- [x] Fix the Cloudflare option: static on Cloudflare Workers by default, adapter only for server code, wrangler config and deploy hint.
 
 ## Project docs
 
 - [ ] Add a design system doc to the standard docs.
-- [ ] Merge feat/project-docs into main. Setup run from main doesn't include the docs step yet.
+
+## Tooling
+
+- [ ] The generated `.eslintrc.cjs` uses the old ESLint config format and a parser that isn't installed. ESLint 9 and later ignore it, so `eslint` doesn't run in new projects. Move to `eslint.config.js`.
+- [ ] Add a test file so `pnpm test` passes. Vitest exits with an error when there are no tests.
+- [ ] Netlify projects always use the server adapter. Make them static by default, like Cloudflare.

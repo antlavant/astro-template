@@ -12,7 +12,7 @@ Stop starting from scratch. Every Astro project you build will have the same cor
 
 ## Prerequisites
 
-- **Node.js** 18 or later
+- **Node.js** 22.23.4 or later (Astro 7 needs it)
 - **pnpm** (`npm install -g pnpm`)
 - **GitHub personal access token** (only required for the "create repo automatically" option)
   - Needs the `repo` scope
@@ -55,14 +55,19 @@ node setup.js
 The script will walk you through:
 
 1. Project name (converted to a URL-safe slug)
-2. Project description
-3. Hosting provider (Netlify, Cloudflare Pages, or none)
-4. Optional features (React, GSAP, Chart.js, Stripe, etc.)
-5. Analytics and monitoring (GA4, GTM, PostHog, Sentry)
-6. emdash CMS setup
-7. Output method (GitHub repo or local scaffold)
+2. Display name and site URL
+3. Project description (150 characters at most)
+4. Project docs: CLAUDE.md, projects-to-do, brand guidelines, tone of voice with writing rules, universal-variables.json
+5. Spelling convention (US or UK English), if you picked tone of voice
+6. Hosting provider (Netlify, Cloudflare Workers, or none). Cloudflare sites are static unless you say they need server code.
+7. Optional features (React, GSAP, Chart.js, Stripe, etc.)
+8. Analytics and monitoring (GA4, GTM, PostHog, Sentry)
+9. emdash CMS setup
+10. Output method (GitHub repo or local scaffold)
 
-After confirmation, the script scaffolds the project, installs the right packages, and - if you chose GitHub - pushes it straight to a new repo.
+Package versions are looked up when you run setup: each one gets its newest release that works with the rest.
+
+After confirmation, the script scaffolds the project, installs the right packages, and, if you chose GitHub, pushes it to a new repo.
 
 ---
 
