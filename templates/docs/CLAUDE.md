@@ -15,7 +15,7 @@ Add a line or two on who it's for and what it needs to do.
 Add each lasting decision as a bullet, with the reason if it isn't obvious.
 
 ## Project docs
-{{docsList}}
+{{docsList}}{{writingSection}}
 ## Working with the owner
 
 Add how the owner likes to work: tone of replies, what to check before acting, what to avoid.

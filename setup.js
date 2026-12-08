@@ -24,7 +24,9 @@ import 'dotenv/config';
 import {
   PROJECT_DOCS,
   DESCRIPTION_MAX,
+  SPELLING_OPTIONS,
   validateDescription,
+  resolveDocIds,
   renderProjectDocs,
 } from './lib/project-docs.js';
 
@@ -145,8 +147,18 @@ function writeFile(filePath, content) {
  * Scaffold project files into the target directory.
  */
 function scaffoldProject(targetDir, selections) {
-  const { projectName, displayName, siteUrl, description, docs, hosting, features, analytics, useCms } =
-    selections;
+  const {
+    projectName,
+    displayName,
+    siteUrl,
+    description,
+    docs,
+    spelling,
+    hosting,
+    features,
+    analytics,
+    useCms,
+  } = selections;
   const site = siteUrl || 'https://example.com';
 
   ensureDir(targetDir);
@@ -368,7 +380,10 @@ module.exports = {
   );
 
   // -- Project docs -------------------------------------------------------
-  for (const doc of renderProjectDocs({ name: displayName, description, url: siteUrl }, docs)) {
+  for (const doc of renderProjectDocs(
+    { name: displayName, description, url: siteUrl, spelling },
+    docs,
+  )) {
     writeFile(join(targetDir, doc.path), doc.content);
   }
 
@@ -713,14 +728,26 @@ async function main() {
   });
   handleCancel(description);
 
-  // 5. Project docs
-  const docs = await multiselect({
+  // 5. Project docs (writing-rules.md follows tone-of-voice.md, so it isn't offered on its own)
+  const offeredDocs = PROJECT_DOCS.filter((d) => d.id !== 'writing');
+  const pickedDocs = await multiselect({
     message: 'Project docs (space to toggle)',
-    options: PROJECT_DOCS.map((d) => ({ value: d.id, label: d.label, hint: d.hint })),
-    initialValues: PROJECT_DOCS.map((d) => d.id),
+    options: offeredDocs.map((d) => ({ value: d.id, label: d.label, hint: d.hint })),
+    initialValues: offeredDocs.map((d) => d.id),
     required: false,
   });
-  handleCancel(docs);
+  handleCancel(pickedDocs);
+  const docs = resolveDocIds(pickedDocs);
+
+  // 5b. Spelling convention, written into tone-of-voice.md
+  let spelling = '';
+  if (docs.includes('tone')) {
+    spelling = await select({
+      message: 'Spelling convention',
+      options: SPELLING_OPTIONS,
+    });
+    handleCancel(spelling);
+  }
 
   // 6. Hosting
   const hosting = await select({
@@ -830,6 +857,9 @@ async function main() {
       `Site URL:       ${siteUrl || '(none)'}`,
       `Description:    ${description || '(none)'}`,
       `Project docs:   ${PROJECT_DOCS.filter((d) => docs.includes(d.id)).map((d) => d.label).join(', ') || '(none)'}`,
+      ...(docs.includes('tone')
+        ? [`Spelling:       ${SPELLING_OPTIONS.find((o) => o.value === spelling).label}`]
+        : []),
       `Hosting:        ${hosting === 'none' ? 'None' : (allFeatures.find((f) => f.id === hosting)?.label ?? hosting)}`,
       `Output:         ${outputMethod === 'github' ? `GitHub (${githubOwner}/${projectName})` : 'Local'}`,
       '',
@@ -857,6 +887,7 @@ async function main() {
         siteUrl,
         description: String(description || ''),
         docs,
+        spelling,
         hosting,
         features,
         analytics,
@@ -910,6 +941,7 @@ async function main() {
         siteUrl,
         description: String(description || ''),
         docs,
+        spelling,
         hosting,
         features,
         analytics,
