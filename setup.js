@@ -23,6 +23,7 @@ import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { homedir } from 'os';
 import dotenv from 'dotenv';
+import semver from 'semver';
 import {
   PROJECT_DOCS,
   DESCRIPTION_MAX,
@@ -62,6 +63,18 @@ function validateProjectName(value) {
   return undefined;
 }
 
+const TRACKING_IDS = {
+  gtmId: { feature: 'analytics-gtm', pattern: /^GTM-[A-Z0-9]+$/, example: 'GTM-ABC1234', label: 'Tag Manager container ID' },
+  gaId: { feature: 'analytics-ga', pattern: /^G-[A-Z0-9]+$/, example: 'G-ABC123XYZ9', label: 'GA4 measurement ID' },
+};
+
+/** Empty is fine (setup leaves a placeholder). Otherwise it must look like a real ID. */
+function validateTrackingId(key, value) {
+  if (!value) return undefined;
+  const { pattern, example, label } = TRACKING_IDS[key];
+  return pattern.test(value) ? undefined : `${label} should look like ${example}.`;
+}
+
 function validateSiteUrl(value) {
   if (!value) return undefined;
   try {
@@ -73,11 +86,69 @@ function validateSiteUrl(value) {
   return undefined;
 }
 
-/** GITHUB_TOKEN from the template's .env, or the token the GitHub CLI is signed in with. */
-function findGitHubToken() {
-  if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN;
-  const gh = spawnSync('gh', ['auth', 'token'], { stdio: 'pipe' });
-  return gh.status === 0 ? gh.stdout.toString().trim() : '';
+/** Astro 7 needs this Node version or newer. */
+const MIN_NODE = '22.23.4';
+
+/** Stop early with a clear message when Node is too old, instead of failing later in the build. */
+function checkNodeVersion() {
+  if (semver.lt(process.versions.node, MIN_NODE)) {
+    cancel(
+      `Node ${process.versions.node} is too old. Astro 7 needs ${MIN_NODE} or newer. ` +
+        'Switch first, for example with "nvm use 24", then run setup again.',
+    );
+    process.exit(1);
+  }
+}
+
+/**
+ * Find a GitHub token that works. Tries GITHUB_TOKEN (environment or the template's .env)
+ * first, then the GitHub CLI login, and checks each one with GitHub before using it.
+ * Returns { token, login, note } or throws if none work.
+ */
+async function resolveGitHubAuth() {
+  const candidates = [];
+  if (process.env.GITHUB_TOKEN) candidates.push({ source: 'GITHUB_TOKEN', token: process.env.GITHUB_TOKEN });
+  // gh hands back GITHUB_TOKEN itself when it's set (and .env sets it), so ask without it
+  // to get the token from the gh login.
+  const { GITHUB_TOKEN: _envToken, GH_TOKEN: _ghToken, ...ghEnv } = process.env;
+  const gh = spawnSync('gh', ['auth', 'token'], { stdio: 'pipe', env: ghEnv });
+  if (gh.status === 0 && gh.stdout.toString().trim()) {
+    candidates.push({ source: 'gh login', token: gh.stdout.toString().trim() });
+  }
+  if (candidates.length === 0) {
+    throw new Error(
+      `No GitHub token found. Sign in with "gh auth login", or add GITHUB_TOKEN to ${resolve(__dirname, '.env')}.`,
+    );
+  }
+
+  const rejected = [];
+  for (const c of candidates) {
+    const login = await getAuthenticatedUser(c.token).catch(() => '');
+    if (login) {
+      const note = rejected.length
+        ? `GitHub rejected ${rejected.join(' and ')} (expired or revoked?), so the ${c.source} was used. Renew or remove it.`
+        : '';
+      return { token: c.token, login, note };
+    }
+    rejected.push(c.source === 'GITHUB_TOKEN' ? 'GITHUB_TOKEN' : 'the gh login');
+  }
+  throw new Error(
+    `GitHub rejected ${rejected.join(' and ')}. Run "gh auth login", or renew GITHUB_TOKEN in ${resolve(__dirname, '.env')}.`,
+  );
+}
+
+/**
+ * clack's spinner redraws the line many times a second. That's fine in a terminal, but when
+ * output goes to a file or another program (like Claude running setup) it floods the log.
+ * Off a terminal, print each step once instead.
+ */
+function makeSpinner() {
+  if (process.stdout.isTTY) return spinner();
+  return {
+    start: (msg) => console.log(`- ${msg}`),
+    stop: (msg) => console.log(`  ${msg}`),
+    message: () => {},
+  };
 }
 
 function bail(message) {
@@ -93,9 +164,9 @@ function handleCancel(value, message) {
 // GitHub helpers
 // ---------------------------------------------------------------------------
 
-async function createGitHubRepo({ owner, name, description, token }) {
+async function createGitHubRepo({ owner, name, description, token, login }) {
   const url =
-    owner === (await getAuthenticatedUser(token))
+    owner === login
       ? 'https://api.github.com/user/repos'
       : `https://api.github.com/orgs/${owner}/repos`;
 
@@ -131,7 +202,7 @@ async function getAuthenticatedUser(token) {
       'X-GitHub-Api-Version': '2022-11-28',
     },
   });
-  if (!res.ok) throw new Error('Failed to authenticate with GitHub. Check your GITHUB_TOKEN.');
+  if (!res.ok) throw new Error(`GitHub rejected the token (${res.status}).`);
   const data = await res.json();
   return data.login;
 }
@@ -172,6 +243,8 @@ async function scaffoldProject(targetDir, selections) {
     cloudflareServer,
     features,
     analytics,
+    gtmId,
+    gaId,
     useCms,
   } = selections;
   const site = siteUrl || 'https://example.com';
@@ -543,17 +616,27 @@ const { title, description, image } = Astro.props;
   let gtmHeadSnippet = '';
   let gtmBodySnippet = '';
 
+  // Fill in the tracking ID when we have one, and drop the "Replace ..." reminder with it.
+  const fillId = (content, placeholder, id) =>
+    id
+      ? content
+          .split('\n')
+          .filter((line) => !line.includes(`Replace ${placeholder}`))
+          .join('\n')
+          .replaceAll(placeholder, id)
+      : content;
+
   if (selectedIds.has('analytics-ga')) {
     const gaTemplate = join(__dirname, 'templates/analytics/ga.snippet.html');
     if (existsSync(gaTemplate)) {
-      gaSnippet = readFileSync(gaTemplate, 'utf8').trim();
+      gaSnippet = fillId(readFileSync(gaTemplate, 'utf8').trim(), 'GA_MEASUREMENT_ID', gaId);
     }
   }
 
   if (selectedIds.has('analytics-gtm')) {
     const gtmTemplate = join(__dirname, 'templates/analytics/gtm.snippet.html');
     if (existsSync(gtmTemplate)) {
-      const gtmContent = readFileSync(gtmTemplate, 'utf8').trim();
+      const gtmContent = fillId(readFileSync(gtmTemplate, 'utf8').trim(), 'GTM-XXXXXXX', gtmId);
       // Split GTM into head and body parts
       const headMatch = gtmContent.match(/<!-- GTM Head[\s\S]*?-->([\s\S]*?)(?=<!-- GTM Body|$)/);
       const bodyMatch = gtmContent.match(/<!-- GTM Body[\s\S]*?-->([\s\S]*)/);
@@ -706,6 +789,21 @@ function runGit(args, cwd) {
   }
 }
 
+/**
+ * Install packages before the first commit, so the repo starts with pnpm-lock.yaml and any
+ * pnpm-workspace.yaml changes pnpm makes during install. Without them, hosts like Cloudflare
+ * can't build the first push. Returns '' on success, or a warning to show.
+ */
+function installDependencies(targetDir) {
+  const result = spawnSync('pnpm', ['install'], { cwd: targetDir, stdio: 'pipe' });
+  if (result.error) return 'pnpm was not found, so packages were not installed. Run "pnpm install" and commit pnpm-lock.yaml.';
+  if (result.status !== 0) {
+    const out = `${result.stdout || ''}${result.stderr || ''}`.trim().split('\n').slice(-8).join('\n');
+    return `pnpm install failed, so the first commit has no lockfile. Fix it, run "pnpm install" and commit pnpm-lock.yaml.\n${out}`;
+  }
+  return '';
+}
+
 function initGitRepo(targetDir, remoteUrl) {
   runGit(['init'], targetDir);
   runGit(['add', '-A'], targetDir);
@@ -830,6 +928,19 @@ async function promptAnswers(allFeatures) {
   });
   handleCancel(analytics);
 
+  // 8b. Tracking IDs for the picked analytics, so the layout doesn't ship with placeholders
+  const trackingIds = { gtmId: '', gaId: '' };
+  for (const [key, { feature, example, label }] of Object.entries(TRACKING_IDS)) {
+    if (!analytics.includes(feature)) continue;
+    const value = await text({
+      message: `${label} (optional, leave blank to fill in later)`,
+      placeholder: example,
+      validate: (v) => validateTrackingId(key, String(v || '').trim().toUpperCase()),
+    });
+    handleCancel(value);
+    trackingIds[key] = String(value || '').trim().toUpperCase();
+  }
+
   // 9. emdash CMS
   const useCms = await confirm({
     message: 'Include emdash CMS setup instructions?',
@@ -873,6 +984,7 @@ async function promptAnswers(allFeatures) {
     cloudflareServer,
     features,
     analytics,
+    ...trackingIds,
     useCms,
     outputMethod,
     githubOwner,
@@ -927,6 +1039,15 @@ function readAnswersFile(file, allFeatures) {
   const analytics = ids(raw.analytics);
   known(analytics, allFeatures.filter((f) => f.analytics && !f.cms), 'analytics option');
 
+  const trackingIds = {};
+  for (const [key, { feature }] of Object.entries(TRACKING_IDS)) {
+    const value = String(raw[key] || '').trim().toUpperCase();
+    const idError = validateTrackingId(key, value);
+    if (idError) errors.push(`${key}: ${idError}`);
+    if (value && !analytics.includes(feature)) errors.push(`${key} is set but "${feature}" isn't in analytics.`);
+    trackingIds[key] = value;
+  }
+
   const outputMethod = String(raw.output || 'github');
   if (!['github', 'local'].includes(outputMethod)) errors.push(`Unknown output: ${outputMethod}`);
 
@@ -943,6 +1064,7 @@ function readAnswersFile(file, allFeatures) {
     cloudflareServer: hosting === 'hosting-cloudflare' && raw.cloudflareServer === true,
     features,
     analytics,
+    ...trackingIds,
     useCms: raw.cms === true,
     outputMethod,
     githubOwner: String(raw.owner || DEFAULT_OWNER).trim(),
@@ -973,6 +1095,7 @@ function checkTargetDir(targetDir) {
 
 async function main() {
   intro('Welcome to astro-template - Astro project scaffolder');
+  checkNodeVersion();
 
   const allFeatures = loadFeatures();
   const answersFlag = process.argv.indexOf('--answers');
@@ -1009,12 +1132,16 @@ async function main() {
   const targetDir = resolve(parentDir, projectName);
   checkTargetDir(targetDir);
 
-  const githubToken = outputMethod === 'github' ? findGitHubToken() : '';
-  if (outputMethod === 'github' && !githubToken) {
-    cancel(
-      `No GitHub token found. Add GITHUB_TOKEN to ${resolve(__dirname, '.env')}, or sign in with "gh auth login".`,
-    );
-    process.exit(1);
+  // Check the GitHub token before anything is written, so a bad token fails fast.
+  let github = { token: '', login: '', note: '' };
+  if (outputMethod === 'github') {
+    try {
+      github = await resolveGitHubAuth();
+    } catch (err) {
+      cancel(err.message);
+      process.exit(1);
+    }
+    if (github.note) note(github.note, 'GitHub');
   }
 
   // 11. Summary
@@ -1038,6 +1165,12 @@ async function main() {
         ? [`Spelling:       ${SPELLING_OPTIONS.find((o) => o.value === spelling).label}`]
         : []),
       `Hosting:        ${hosting === 'none' ? 'None' : (allFeatures.find((f) => f.id === hosting)?.label ?? hosting)}${answers.cloudflareServer ? ' (server code)' : hosting === 'hosting-cloudflare' ? ' (static)' : ''}`,
+      ...Object.entries(TRACKING_IDS)
+        .filter(([, { feature }]) => analytics.includes(feature))
+        .map(([key, { label }]) => `${label}: ${answers[key] || '(placeholder, fill in later)'}`),
+      ...(analytics.includes('analytics-ga') && analytics.includes('analytics-gtm')
+        ? ['Note: GA4 and Tag Manager are both on. If GA4 runs inside Tag Manager, drop GA4 or it counts twice.']
+        : []),
       `Folder:         ${targetDir}`,
       `Output:         ${outputMethod === 'github' ? `GitHub (${githubOwner}/${projectName}, private)` : 'Local'}`,
       '',
@@ -1055,8 +1188,15 @@ async function main() {
   }
 
   // 12. Scaffold
-  const s = spinner();
+  const s = makeSpinner();
   let versionWarnings = [];
+  let installWarning = '';
+  const nextSteps = (installed) => [
+    'Next steps:',
+    `  cd ${targetDir}`,
+    ...(installed ? [] : ['  pnpm install']),
+    '  pnpm dev',
+  ];
 
   if (outputMethod === 'local') {
     s.start(`Scaffolding project into ${targetDir} ...`);
@@ -1064,6 +1204,10 @@ async function main() {
     try {
       versionWarnings = await scaffoldProject(targetDir, answers);
       s.stop('Files scaffolded.');
+
+      s.start('Installing packages ...');
+      installWarning = installDependencies(targetDir);
+      s.stop(installWarning ? 'Install failed.' : 'Packages installed.');
 
       s.start('Initialising git repository ...');
       initGitRepo(targetDir, null);
@@ -1075,16 +1219,8 @@ async function main() {
     }
 
     if (versionWarnings.length) note(versionWarnings.join('\n'), 'Version notes');
-    outro(
-      [
-        `Project ready at ${targetDir}`,
-        '',
-        'Next steps:',
-        `  cd ${targetDir}`,
-        '  pnpm install',
-        '  pnpm dev',
-      ].join('\n'),
-    );
+    if (installWarning) note(installWarning, 'Install');
+    outro([`Project ready at ${targetDir}`, '', ...nextSteps(!installWarning)].join('\n'));
   } else {
     // GitHub
     s.start('Creating GitHub repository ...');
@@ -1094,7 +1230,8 @@ async function main() {
         owner: githubOwner,
         name: projectName,
         description,
-        token: githubToken,
+        token: github.token,
+        login: github.login,
       });
       s.stop(`Repository created: ${repoData.html_url}`);
     } catch (err) {
@@ -1103,10 +1240,23 @@ async function main() {
       process.exit(1);
     }
 
-    s.start('Scaffolding and pushing project files ...');
+    s.start('Scaffolding project files ...');
     try {
       versionWarnings = await scaffoldProject(targetDir, answers);
-      initGitRepo(targetDir, repoData.clone_url.replace('https://', `https://${githubToken}@`));
+      s.stop('Files scaffolded.');
+    } catch (err) {
+      s.stop('Scaffolding failed.');
+      cancel(err.message);
+      process.exit(1);
+    }
+
+    s.start('Installing packages ...');
+    installWarning = installDependencies(targetDir);
+    s.stop(installWarning ? 'Install failed.' : 'Packages installed.');
+
+    s.start('Pushing to GitHub ...');
+    try {
+      initGitRepo(targetDir, repoData.clone_url.replace('https://', `https://${github.token}@`));
       runGit(['push', '-u', 'origin', 'main'], targetDir);
       // Don't leave the token saved in the project's git config.
       runGit(['remote', 'set-url', 'origin', repoData.clone_url], targetDir);
@@ -1118,15 +1268,13 @@ async function main() {
     }
 
     if (versionWarnings.length) note(versionWarnings.join('\n'), 'Version notes');
+    if (installWarning) note(installWarning, 'Install');
     outro(
       [
         `Repository live at: ${repoData.html_url}`,
         `Local folder: ${targetDir}`,
         '',
-        'Next steps:',
-        `  cd ${targetDir}`,
-        '  pnpm install',
-        '  pnpm dev',
+        ...nextSteps(!installWarning),
         ...(hosting === 'hosting-netlify'
           ? [
               '',
