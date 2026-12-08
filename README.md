@@ -69,6 +69,16 @@ Package versions are looked up when you run setup: each one gets its newest rele
 
 After confirmation, the script scaffolds the project, installs the right packages, and, if you chose GitHub, pushes it to a new repo.
 
+### Or skip the prompts
+
+Put the answers in a JSON file (copy `answers.example.json`) and run:
+
+```bash
+node setup.js --answers my-answers.json
+```
+
+This is what the `/new-site` Claude Code skill uses: Claude asks the questions in conversation, writes the file, and runs setup. Setup won't write into a folder that already has files in it.
+
 ---
 
 ## Available Scripts (in scaffolded projects)

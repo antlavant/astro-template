@@ -2,6 +2,7 @@
 /**
  * setup.js - Interactive Astro project scaffolder
  * Run with: node setup.js
+ * Or with no prompts: node setup.js --answers answers.json (see answers.example.json)
  */
 
 import {
@@ -16,11 +17,12 @@ import {
   cancel,
   isCancel,
 } from '@clack/prompts';
-import { readFileSync, existsSync, mkdirSync, copyFileSync, writeFileSync } from 'fs';
+import { readFileSync, readdirSync, existsSync, mkdirSync, copyFileSync, writeFileSync } from 'fs';
 import { spawnSync } from 'child_process';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import 'dotenv/config';
+import { homedir } from 'os';
+import dotenv from 'dotenv';
 import {
   PROJECT_DOCS,
   DESCRIPTION_MAX,
@@ -32,6 +34,9 @@ import {
 import { resolveVersions } from './lib/resolve-versions.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+// Read the template's own .env, wherever setup is run from.
+dotenv.config({ path: resolve(__dirname, '.env'), quiet: true });
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -66,6 +71,13 @@ function validateSiteUrl(value) {
     return 'Enter a full URL, like https://example.com';
   }
   return undefined;
+}
+
+/** GITHUB_TOKEN from the template's .env, or the token the GitHub CLI is signed in with. */
+function findGitHubToken() {
+  if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN;
+  const gh = spawnSync('gh', ['auth', 'token'], { stdio: 'pipe' });
+  return gh.status === 0 ? gh.stdout.toString().trim() : '';
 }
 
 function bail(message) {
@@ -704,14 +716,13 @@ function initGitRepo(targetDir, remoteUrl) {
 }
 
 // ---------------------------------------------------------------------------
-// Main
+// Answers
 // ---------------------------------------------------------------------------
 
-async function main() {
-  intro('Welcome to astro-template - Astro project scaffolder');
+const DEFAULT_OWNER = 'antlavant';
 
-  const allFeatures = loadFeatures();
-
+/** Ask every question in the terminal. Returns the same shape as readAnswersFile. */
+async function promptAnswers(allFeatures) {
   // 1. Project name
   const rawName = await text({
     message: 'Project name',
@@ -781,54 +792,40 @@ async function main() {
 
   let cloudflareServer = false;
   if (hosting === 'hosting-cloudflare') {
-    cloudflareServer = await confirm({
-      message: 'Does this site need server-side code? (Most sites don\'t: forms, logins or APIs do.)',
-      initialValue: false,
+    cloudflareServer = await select({
+      message: 'How should Cloudflare serve this site?',
+      options: [
+        {
+          value: false,
+          label: 'As a static site (recommended)',
+          hint: 'Pages are built once and served as files. Fastest, free, nothing to maintain. Forms can post to a form service.',
+        },
+        {
+          value: true,
+          label: 'With server code on each request',
+          hint: 'Adds the Cloudflare adapter and runs a Worker. Needed for logins, private pages, or your own form handling and APIs.',
+        },
+      ],
     });
     handleCancel(cloudflareServer);
   }
 
-  // 7. Optional features (excluding hosting, analytics, cms, react-dependent if react not selected)
+  // 7. Optional features
   const optionalFeatures = allFeatures.filter(
     (f) => !f.immutable && !f.hosting && !f.analytics && !f.cms,
   );
-
-  const initialSelection = await multiselect({
+  const features = await multiselect({
     message: 'Optional features (space to toggle)',
-    options: optionalFeatures.map((f) => ({
-      value: f.id,
-      label: f.label,
-      hint: f.hint,
-    })),
+    options: optionalFeatures.map((f) => ({ value: f.id, label: f.label, hint: f.hint })),
     required: false,
   });
-  handleCancel(initialSelection);
-
-  const hasReact = initialSelection.includes('react');
-
-  // Filter react-dependent features if react not selected and warn user
-  let features = initialSelection;
-  const reactDeps = allFeatures.filter((f) => f.requiresFeature === 'react');
-  if (!hasReact) {
-    const removed = features.filter((id) => reactDeps.some((r) => r.id === id));
-    if (removed.length > 0) {
-      features = features.filter((id) => !removed.includes(id));
-      note(
-        `Removed React-dependent features because React was not selected:\n${removed.join(', ')}`,
-        'Note',
-      );
-    }
-  }
+  handleCancel(features);
 
   // 8. Analytics
   const analyticsFeatures = allFeatures.filter((f) => f.analytics && !f.cms);
   const analytics = await multiselect({
     message: 'Analytics and monitoring (space to toggle)',
-    options: analyticsFeatures.map((f) => ({
-      value: f.id,
-      label: f.label,
-      hint: f.hint,
-    })),
+    options: analyticsFeatures.map((f) => ({ value: f.id, label: f.label, hint: f.hint })),
     required: false,
   });
   handleCancel(analytics);
@@ -844,28 +841,180 @@ async function main() {
   const outputMethod = await select({
     message: 'How would you like to output this project?',
     options: [
-      { value: 'github', label: 'Create GitHub repo automatically', hint: 'Uses GITHUB_TOKEN from .env' },
+      {
+        value: 'github',
+        label: 'Create GitHub repo automatically',
+        hint: 'Uses GITHUB_TOKEN from the template .env, or your gh login',
+      },
       { value: 'local', label: 'Scaffold locally (download files)' },
     ],
   });
   handleCancel(outputMethod);
 
-  let githubOwner = 'antlavant';
-  let githubToken = process.env.GITHUB_TOKEN || '';
-
+  let githubOwner = DEFAULT_OWNER;
   if (outputMethod === 'github') {
-    if (!githubToken) {
-      cancel('GITHUB_TOKEN not found in .env. Please add it and try again.');
-      process.exit(1);
-    }
-
     const ownerInput = await text({
       message: 'GitHub username or organisation to create the repo under',
-      placeholder: 'antlavant',
-      initialValue: 'antlavant',
+      placeholder: DEFAULT_OWNER,
+      initialValue: DEFAULT_OWNER,
     });
     handleCancel(ownerInput);
-    githubOwner = String(ownerInput).trim() || 'antlavant';
+    githubOwner = String(ownerInput).trim() || DEFAULT_OWNER;
+  }
+
+  return {
+    projectName,
+    displayName,
+    siteUrl,
+    description: String(description || ''),
+    docs,
+    spelling,
+    hosting,
+    cloudflareServer,
+    features,
+    analytics,
+    useCms,
+    outputMethod,
+    githubOwner,
+    parentDir: process.cwd(),
+  };
+}
+
+/**
+ * Read answers from a JSON file, so setup can run with no prompts (used by the /new-site skill).
+ * Everything except "name" is optional. Throws with every problem found.
+ */
+function readAnswersFile(file, allFeatures) {
+  const raw = JSON.parse(readFileSync(resolve(file), 'utf8'));
+  const errors = [];
+  const ids = (list) => (Array.isArray(list) ? list.map(String) : []);
+  const known = (list, pool, label) => {
+    for (const id of list) if (!pool.some((f) => f.id === id)) errors.push(`Unknown ${label}: ${id}`);
+  };
+
+  const nameError = validateProjectName(String(raw.name || ''));
+  if (nameError) errors.push(nameError);
+  const projectName = slugify(String(raw.name || ''));
+
+  const siteUrl = String(raw.siteUrl || '').trim().replace(/\/+$/, '');
+  const urlError = validateSiteUrl(siteUrl);
+  if (urlError) errors.push(`siteUrl: ${urlError}`);
+
+  const description = String(raw.description || '').trim();
+  const descError = validateDescription(description);
+  if (descError) errors.push(`description: ${descError}`);
+
+  const offeredDocs = PROJECT_DOCS.filter((d) => d.id !== 'writing');
+  const pickedDocs = raw.docs === undefined ? offeredDocs.map((d) => d.id) : ids(raw.docs);
+  known(pickedDocs, PROJECT_DOCS, 'doc');
+  const docs = resolveDocIds(pickedDocs);
+
+  const spelling = docs.includes('tone') ? String(raw.spelling || '') : '';
+  if (!SPELLING_OPTIONS.some((o) => o.value === spelling)) errors.push(`Unknown spelling: ${spelling}`);
+
+  const hostingAliases = { netlify: 'hosting-netlify', cloudflare: 'hosting-cloudflare' };
+  const hostingRaw = String(raw.hosting || 'none');
+  const hosting = hostingAliases[hostingRaw] || hostingRaw;
+  if (hosting !== 'none' && !allFeatures.some((f) => f.hosting && f.id === hosting)) {
+    errors.push(`Unknown hosting: ${hostingRaw}`);
+  }
+
+  const optionalFeatures = allFeatures.filter(
+    (f) => !f.immutable && !f.hosting && !f.analytics && !f.cms,
+  );
+  const features = ids(raw.features);
+  known(features, optionalFeatures, 'feature');
+  const analytics = ids(raw.analytics);
+  known(analytics, allFeatures.filter((f) => f.analytics && !f.cms), 'analytics option');
+
+  const outputMethod = String(raw.output || 'github');
+  if (!['github', 'local'].includes(outputMethod)) errors.push(`Unknown output: ${outputMethod}`);
+
+  if (errors.length) throw new Error(`Answers file has problems:\n  ${errors.join('\n  ')}`);
+
+  return {
+    projectName,
+    displayName: String(raw.displayName || raw.name).trim(),
+    siteUrl,
+    description,
+    docs,
+    spelling,
+    hosting,
+    cloudflareServer: hosting === 'hosting-cloudflare' && raw.cloudflareServer === true,
+    features,
+    analytics,
+    useCms: raw.cms === true,
+    outputMethod,
+    githubOwner: String(raw.owner || DEFAULT_OWNER).trim(),
+    parentDir: resolve(String(raw.parentDir || process.cwd()).replace(/^~(?=\/|$)/, homedir())),
+  };
+}
+
+/** Drop features that need React when React isn't picked. Returns the ones removed. */
+function dropOrphanedFeatures(answers, allFeatures) {
+  if (answers.features.includes('react')) return [];
+  const removed = answers.features.filter((id) =>
+    allFeatures.some((f) => f.id === id && f.requiresFeature === 'react'),
+  );
+  answers.features = answers.features.filter((id) => !removed.includes(id));
+  return removed;
+}
+
+/** A folder that already has files in it would be overwritten, so stop instead. */
+function checkTargetDir(targetDir) {
+  if (existsSync(targetDir) && readdirSync(targetDir).length > 0) {
+    throw new Error(`${targetDir} already has files in it. Use an empty or new folder.`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+async function main() {
+  intro('Welcome to astro-template - Astro project scaffolder');
+
+  const allFeatures = loadFeatures();
+  const answersFlag = process.argv.indexOf('--answers');
+  const answersPath = answersFlag > -1 ? process.argv[answersFlag + 1] : '';
+  if (answersFlag > -1 && !answersPath) bail('Give a file after --answers.');
+
+  const answers = answersPath
+    ? readAnswersFile(answersPath, allFeatures)
+    : await promptAnswers(allFeatures);
+
+  const removed = dropOrphanedFeatures(answers, allFeatures);
+  if (removed.length > 0) {
+    note(
+      `Removed React-dependent features because React was not selected:\n${removed.join(', ')}`,
+      'Note',
+    );
+  }
+
+  const {
+    projectName,
+    displayName,
+    siteUrl,
+    description,
+    docs,
+    spelling,
+    hosting,
+    features,
+    analytics,
+    useCms,
+    outputMethod,
+    githubOwner,
+    parentDir,
+  } = answers;
+  const targetDir = resolve(parentDir, projectName);
+  checkTargetDir(targetDir);
+
+  const githubToken = outputMethod === 'github' ? findGitHubToken() : '';
+  if (outputMethod === 'github' && !githubToken) {
+    cancel(
+      `No GitHub token found. Add GITHUB_TOKEN to ${resolve(__dirname, '.env')}, or sign in with "gh auth login".`,
+    );
+    process.exit(1);
   }
 
   // 11. Summary
@@ -888,8 +1037,9 @@ async function main() {
       ...(docs.includes('tone')
         ? [`Spelling:       ${SPELLING_OPTIONS.find((o) => o.value === spelling).label}`]
         : []),
-      `Hosting:        ${hosting === 'none' ? 'None' : (allFeatures.find((f) => f.id === hosting)?.label ?? hosting)}`,
-      `Output:         ${outputMethod === 'github' ? `GitHub (${githubOwner}/${projectName})` : 'Local'}`,
+      `Hosting:        ${hosting === 'none' ? 'None' : (allFeatures.find((f) => f.id === hosting)?.label ?? hosting)}${answers.cloudflareServer ? ' (server code)' : hosting === 'hosting-cloudflare' ? ' (static)' : ''}`,
+      `Folder:         ${targetDir}`,
+      `Output:         ${outputMethod === 'github' ? `GitHub (${githubOwner}/${projectName}, private)` : 'Local'}`,
       '',
       'Features included:',
       ...allSelected.map((l) => `  - ${l}`),
@@ -897,32 +1047,22 @@ async function main() {
     'Summary',
   );
 
-  const proceed = await confirm({ message: 'Confirm and proceed?', initialValue: true });
-  handleCancel(proceed);
-  if (!proceed) bail('Setup cancelled.');
+  // The answers file was already agreed in conversation, so only ask in the terminal.
+  if (!answersPath) {
+    const proceed = await confirm({ message: 'Confirm and proceed?', initialValue: true });
+    handleCancel(proceed);
+    if (!proceed) bail('Setup cancelled.');
+  }
 
   // 12. Scaffold
   const s = spinner();
   let versionWarnings = [];
 
   if (outputMethod === 'local') {
-    const targetDir = resolve(process.cwd(), projectName);
-    s.start(`Scaffolding project into ./${projectName} ...`);
+    s.start(`Scaffolding project into ${targetDir} ...`);
 
     try {
-      versionWarnings = await scaffoldProject(targetDir, {
-        projectName,
-        displayName,
-        siteUrl,
-        description: String(description || ''),
-        docs,
-        spelling,
-        hosting,
-        cloudflareServer,
-        features,
-        analytics,
-        useCms,
-      });
+      versionWarnings = await scaffoldProject(targetDir, answers);
       s.stop('Files scaffolded.');
 
       s.start('Initialising git repository ...');
@@ -937,10 +1077,10 @@ async function main() {
     if (versionWarnings.length) note(versionWarnings.join('\n'), 'Version notes');
     outro(
       [
-        `Project ready at ./${projectName}`,
+        `Project ready at ${targetDir}`,
         '',
         'Next steps:',
-        `  cd ${projectName}`,
+        `  cd ${targetDir}`,
         '  pnpm install',
         '  pnpm dev',
       ].join('\n'),
@@ -953,7 +1093,7 @@ async function main() {
       repoData = await createGitHubRepo({
         owner: githubOwner,
         name: projectName,
-        description: String(description || ''),
+        description,
         token: githubToken,
       });
       s.stop(`Repository created: ${repoData.html_url}`);
@@ -965,22 +1105,11 @@ async function main() {
 
     s.start('Scaffolding and pushing project files ...');
     try {
-      const targetDir = resolve(process.cwd(), projectName);
-      versionWarnings = await scaffoldProject(targetDir, {
-        projectName,
-        displayName,
-        siteUrl,
-        description: String(description || ''),
-        docs,
-        spelling,
-        hosting,
-        cloudflareServer,
-        features,
-        analytics,
-        useCms,
-      });
+      versionWarnings = await scaffoldProject(targetDir, answers);
       initGitRepo(targetDir, repoData.clone_url.replace('https://', `https://${githubToken}@`));
       runGit(['push', '-u', 'origin', 'main'], targetDir);
+      // Don't leave the token saved in the project's git config.
+      runGit(['remote', 'set-url', 'origin', repoData.clone_url], targetDir);
       s.stop('Files pushed to GitHub.');
     } catch (err) {
       s.stop('Push failed.');
@@ -992,9 +1121,10 @@ async function main() {
     outro(
       [
         `Repository live at: ${repoData.html_url}`,
+        `Local folder: ${targetDir}`,
         '',
         'Next steps:',
-        `  git clone ${repoData.clone_url} && cd ${projectName}`,
+        `  cd ${targetDir}`,
         '  pnpm install',
         '  pnpm dev',
         ...(hosting === 'hosting-netlify'

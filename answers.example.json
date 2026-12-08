@@ -1,0 +1,16 @@
+{
+  "name": "my-site",
+  "displayName": "My Site",
+  "siteUrl": "https://example.com",
+  "description": "One line on what the site is, 150 characters max.",
+  "docs": ["claude", "todo", "brand", "tone", "variables"],
+  "spelling": "uk",
+  "hosting": "cloudflare",
+  "cloudflareServer": false,
+  "features": [],
+  "analytics": [],
+  "cms": false,
+  "output": "github",
+  "owner": "antlavant",
+  "parentDir": "~/GitHub"
+}
