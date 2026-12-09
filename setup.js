@@ -231,6 +231,25 @@ function writeFile(filePath, content) {
  * Scaffold project files into the target directory.
  * Returns warnings from version resolution, if any.
  */
+/** The bare domain of a site URL, without www. Empty for no URL or a placeholder. */
+function siteDomain(siteUrl) {
+  if (!siteUrl) return '';
+  const host = new URL(siteUrl).hostname.replace(/^www\./, '');
+  if (host === 'example.com' || host.endsWith('.workers.dev') || !host.includes('.')) return '';
+  return host;
+}
+
+/** The pnpm version on this machine, to pin in package.json. Empty if pnpm isn't found. */
+let cachedPnpmVersion;
+function pnpmVersion() {
+  if (cachedPnpmVersion === undefined) {
+    const result = spawnSync('pnpm', ['--version'], { stdio: 'pipe' });
+    const version = result.status === 0 ? result.stdout.toString().trim() : '';
+    cachedPnpmVersion = /^\d+\.\d+\.\d+$/.test(version) ? version : '';
+  }
+  return cachedPnpmVersion;
+}
+
 async function scaffoldProject(targetDir, selections) {
   const {
     projectName,
@@ -292,6 +311,8 @@ async function scaffoldProject(targetDir, selections) {
     version: '0.1.0',
     description,
     type: 'module',
+    // Hosts build with their own pnpm unless it's pinned. Cloudflare's pnpm 9 can't read pnpm-workspace.yaml.
+    ...(pnpmVersion() ? { packageManager: `pnpm@${pnpmVersion()}` } : {}),
     scripts: {
       dev: 'astro dev',
       build: 'astro check && astro build',
@@ -447,23 +468,60 @@ module.exports = {
   }
 
   // -- wrangler.jsonc ------------------------------------------------------
-  // Static sites serve dist/ as assets. Server sites also run the adapter's worker.
+  // Static sites run a small Worker for the www and https redirects, then serve dist/.
+  // Server sites run the adapter's Worker instead.
   if (hosting === 'hosting-cloudflare') {
+    const domain = siteDomain(siteUrl);
+    const canonicalHost = siteUrl ? new URL(siteUrl).hostname : '';
+    // Each deploy attaches these domains and creates their DNS records.
+    const routes = domain
+      ? {
+          routes: [
+            { pattern: domain, custom_domain: true },
+            { pattern: `www.${domain}`, custom_domain: true },
+          ],
+        }
+      : {};
     const wrangler = cloudflareServer
       ? {
+          $schema: './node_modules/wrangler/config-schema.json',
           name: projectName,
           main: '@astrojs/cloudflare/entrypoints/server',
           compatibility_date: new Date().toISOString().slice(0, 10),
           compatibility_flags: ['nodejs_compat', 'global_fetch_strictly_public'],
           assets: { binding: 'ASSETS', directory: './dist' },
           observability: { enabled: true },
+          ...routes,
         }
       : {
+          $schema: './node_modules/wrangler/config-schema.json',
           name: projectName,
           compatibility_date: new Date().toISOString().slice(0, 10),
-          assets: { directory: './dist', not_found_handling: '404-page' },
+          main: 'worker/index.js',
+          assets: {
+            directory: './dist',
+            binding: 'ASSETS',
+            not_found_handling: '404-page',
+            html_handling: 'drop-trailing-slash',
+            run_worker_first: true,
+          },
+          ...routes,
         };
     writeFile(join(targetDir, 'wrangler.jsonc'), JSON.stringify(wrangler, null, 2) + '\n');
+
+    if (!cloudflareServer) {
+      writeFile(
+        join(targetDir, 'worker/index.js'),
+        readFileSync(resolve(__dirname, 'templates/cloudflare/worker.js'), 'utf8').replace(
+          "const CANONICAL_HOST = '';",
+          `const CANONICAL_HOST = '${canonicalHost}';`,
+        ),
+      );
+      copyTemplate(
+        resolve(__dirname, 'templates/cloudflare/worker.test.js'),
+        join(targetDir, 'worker/index.test.js'),
+      );
+    }
   }
 
   writeFile(
@@ -474,6 +532,8 @@ module.exports = {
       '// https://astro.build/config',
       'export default defineConfig({',
       `  site: "${site}",`,
+      '  // Page addresses have no trailing slash, the same as most WordPress sites.',
+      "  trailingSlash: 'never',",
       `  integrations: [${astroIntegrations.join(', ')}],`,
       ...astroExtras,
       '});',
@@ -535,8 +595,31 @@ export const siteConfig = {
   ogImageAlt: vars.shareImageAlt,
   themeColour: vars.themeColour,
   linkPreview: vars.linkPreview.filter((item) => item.label && item.data),
-  locale: 'en-GB',
+  locale: '${spelling === 'us' ? 'en-US' : 'en-GB'}',
 };
+`,
+  );
+
+  // -- src/config/site.config.test.ts --------------------------------------
+  // A first test, so \`pnpm test\` passes on a new project. Vitest fails when there are none.
+  writeFile(
+    join(targetDir, 'src/config/site.config.test.ts'),
+    `import { describe, expect, it } from 'vitest';
+import { siteConfig } from './site.config';
+
+describe('siteConfig', () => {
+  it('has a site name', () => {
+    expect(siteConfig.name.trim()).not.toBe('');
+  });
+
+  it('has a full site URL', () => {
+    expect(() => new URL(siteConfig.url)).not.toThrow();
+  });
+
+  it('keeps the description to ${DESCRIPTION_MAX} characters', () => {
+    expect(siteConfig.description.length).toBeLessThanOrEqual(${DESCRIPTION_MAX});
+  });
+});
 `,
   );
 

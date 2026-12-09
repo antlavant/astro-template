@@ -11,6 +11,8 @@ Add a line or two on who it's for and what it needs to do.
 ## Decisions so far
 
 - Built with Astro and Tailwind, scaffolded from astro-template.
+- Page addresses have no trailing slash (`trailingSlash: 'never'`), matching most WordPress URLs.
+- Format dates with `timeZone: 'UTC'`, or dates from content show a day early in US time zones.
 
 Add each lasting decision as a bullet, with the reason if it isn't obvious.
 
