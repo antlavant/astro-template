@@ -33,6 +33,7 @@ import {
   renderProjectDocs,
 } from './lib/project-docs.js';
 import { resolveVersions } from './lib/resolve-versions.js';
+import { holdsDomain, renderWranglerConfig, siteDomain } from './lib/wrangler-config.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -231,14 +232,6 @@ function writeFile(filePath, content) {
  * Scaffold project files into the target directory.
  * Returns warnings from version resolution, if any.
  */
-/** The bare domain of a site URL, without www. Empty for no URL or a placeholder. */
-function siteDomain(siteUrl) {
-  if (!siteUrl) return '';
-  const host = new URL(siteUrl).hostname.replace(/^www\./, '');
-  if (host === 'example.com' || host.endsWith('.workers.dev') || !host.includes('.')) return '';
-  return host;
-}
-
 /** The pnpm version on this machine, to pin in package.json. Empty if pnpm isn't found. */
 let cachedPnpmVersion;
 function pnpmVersion() {
@@ -260,6 +253,7 @@ async function scaffoldProject(targetDir, selections) {
     spelling,
     hosting,
     cloudflareServer,
+    replacesLiveSite,
     features,
     analytics,
     gtmId,
@@ -468,46 +462,12 @@ module.exports = {
   }
 
   // -- wrangler.jsonc ------------------------------------------------------
-  // Static sites run a small Worker for the www and https redirects, then serve dist/.
-  // Server sites run the adapter's Worker instead.
   if (hosting === 'hosting-cloudflare') {
-    const domain = siteDomain(siteUrl);
     const canonicalHost = siteUrl ? new URL(siteUrl).hostname : '';
-    // Each deploy attaches these domains and creates their DNS records.
-    const routes = domain
-      ? {
-          routes: [
-            { pattern: domain, custom_domain: true },
-            { pattern: `www.${domain}`, custom_domain: true },
-          ],
-        }
-      : {};
-    const wrangler = cloudflareServer
-      ? {
-          $schema: './node_modules/wrangler/config-schema.json',
-          name: projectName,
-          main: '@astrojs/cloudflare/entrypoints/server',
-          compatibility_date: new Date().toISOString().slice(0, 10),
-          compatibility_flags: ['nodejs_compat', 'global_fetch_strictly_public'],
-          assets: { binding: 'ASSETS', directory: './dist' },
-          observability: { enabled: true },
-          ...routes,
-        }
-      : {
-          $schema: './node_modules/wrangler/config-schema.json',
-          name: projectName,
-          compatibility_date: new Date().toISOString().slice(0, 10),
-          main: 'worker/index.js',
-          assets: {
-            directory: './dist',
-            binding: 'ASSETS',
-            not_found_handling: '404-page',
-            html_handling: 'drop-trailing-slash',
-            run_worker_first: true,
-          },
-          ...routes,
-        };
-    writeFile(join(targetDir, 'wrangler.jsonc'), JSON.stringify(wrangler, null, 2) + '\n');
+    writeFile(
+      join(targetDir, 'wrangler.jsonc'),
+      renderWranglerConfig({ projectName, siteUrl, cloudflareServer, replacesLiveSite }),
+    );
 
     if (!cloudflareServer) {
       writeFile(
@@ -543,7 +503,13 @@ module.exports = {
 
   // -- Project docs -------------------------------------------------------
   for (const doc of renderProjectDocs(
-    { name: displayName, description, url: siteUrl, spelling },
+    {
+      name: displayName,
+      description,
+      url: siteUrl,
+      spelling,
+      holdDomain: holdsDomain({ siteUrl, hosting, replacesLiveSite }),
+    },
     docs,
   )) {
     writeFile(join(targetDir, doc.path), doc.content);
@@ -991,6 +957,16 @@ async function promptAnswers(allFeatures) {
     handleCancel(cloudflareServer);
   }
 
+  // 6b. Keep the live domain off the new project until launch
+  let replacesLiveSite = false;
+  if (hosting === 'hosting-cloudflare' && siteDomain(siteUrl)) {
+    replacesLiveSite = await confirm({
+      message: `Is there a live site at ${siteDomain(siteUrl)} now? If so, the domain stays off this project until launch.`,
+      initialValue: false,
+    });
+    handleCancel(replacesLiveSite);
+  }
+
   // 7. Optional features
   const optionalFeatures = allFeatures.filter(
     (f) => !f.immutable && !f.hosting && !f.analytics && !f.cms,
@@ -1065,6 +1041,7 @@ async function promptAnswers(allFeatures) {
     spelling,
     hosting,
     cloudflareServer,
+    replacesLiveSite,
     features,
     analytics,
     ...trackingIds,
@@ -1134,6 +1111,10 @@ function readAnswersFile(file, allFeatures) {
   const outputMethod = String(raw.output || 'github');
   if (!['github', 'local'].includes(outputMethod)) errors.push(`Unknown output: ${outputMethod}`);
 
+  if (raw.replacesLiveSite !== undefined && typeof raw.replacesLiveSite !== 'boolean') {
+    errors.push('replacesLiveSite must be true or false.');
+  }
+
   if (errors.length) throw new Error(`Answers file has problems:\n  ${errors.join('\n  ')}`);
 
   return {
@@ -1145,6 +1126,7 @@ function readAnswersFile(file, allFeatures) {
     spelling,
     hosting,
     cloudflareServer: hosting === 'hosting-cloudflare' && raw.cloudflareServer === true,
+    replacesLiveSite: raw.replacesLiveSite === true,
     features,
     analytics,
     ...trackingIds,
@@ -1248,6 +1230,7 @@ async function main() {
         ? [`Spelling:       ${SPELLING_OPTIONS.find((o) => o.value === spelling).label}`]
         : []),
       `Hosting:        ${hosting === 'none' ? 'None' : (allFeatures.find((f) => f.id === hosting)?.label ?? hosting)}${answers.cloudflareServer ? ' (server code)' : hosting === 'hosting-cloudflare' ? ' (static)' : ''}`,
+      ...(holdsDomain(answers) ? ['Live domain:    Attached at launch. Until then, a workers.dev preview address'] : []),
       ...Object.entries(TRACKING_IDS)
         .filter(([, { feature }]) => analytics.includes(feature))
         .map(([key, { label }]) => `${label}: ${answers[key] || '(placeholder, fill in later)'}`),
@@ -1377,6 +1360,9 @@ async function main() {
               '  Settings:',
               '    Build command:   pnpm build',
               '    Deploy command:  npx wrangler deploy',
+              ...(holdsDomain(answers)
+                ? ['  The live domain is not attached. wrangler.jsonc says how to attach it at launch.']
+                : []),
             ]
           : []),
       ].join('\n'),

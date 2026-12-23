@@ -3,6 +3,8 @@
 ## Hosting
 
 - [x] Fix the Cloudflare option: static on Cloudflare Workers by default, adapter only for server code, wrangler config and deploy hint.
+- [ ] Cloudflare with server code doesn't build. `@astrojs/cloudflare` 15 no longer reads `wrangler.jsonc` and wants a `cloudflare.config.ts` (`npx cf migrate --bundler vite`). Static sites are fine.
+- [x] Keep the live domain off a project that replaces a live site until launch (`replacesLiveSite`).
 
 ## Project docs
 

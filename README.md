@@ -60,7 +60,7 @@ The script will walk you through:
 3. Project description (150 characters at most)
 4. Project docs: CLAUDE.md, projects-to-do, brand guidelines, tone of voice with writing rules, universal-variables.json
 5. Spelling convention (US or UK English), if you picked tone of voice
-6. Hosting provider (Netlify, Cloudflare Workers, or none). Cloudflare sites are static unless you say they need server code.
+6. Hosting provider (Netlify, Cloudflare Workers, or none). Cloudflare sites are static unless you say they need server code. If a live site already uses the domain, say so: setup then keeps the domain off the project until launch.
 7. Optional features (React, GSAP, Chart.js, Stripe, etc.)
 8. Analytics and monitoring (GA4, GTM, PostHog, Sentry), with the GA4 or GTM ID if you have it
 9. emdash CMS setup
@@ -78,7 +78,7 @@ Put the answers in a JSON file (copy `answers.example.json`) and run:
 node setup.js --answers my-answers.json
 ```
 
-This is what the `/new-site` Claude Code skill uses: Claude asks the questions in conversation, writes the file, and runs setup. Setup won't write into a folder that already has files in it.
+This is what the `/new-site` Claude Code skill uses: Claude asks the questions in conversation, writes the file, and runs setup. Set `replacesLiveSite` to `true` when the domain already has a live site. Setup won't write into a folder that already has files in it.
 
 ---
 

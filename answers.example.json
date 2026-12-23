@@ -7,6 +7,7 @@
   "spelling": "uk",
   "hosting": "cloudflare",
   "cloudflareServer": false,
+  "replacesLiveSite": false,
   "features": [],
   "analytics": ["analytics-gtm"],
   "gtmId": "GTM-ABC1234",
