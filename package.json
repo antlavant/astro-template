@@ -8,7 +8,7 @@
     "build": "astro check && astro build",
     "preview": "astro preview",
     "check": "astro check",
-    "test": "vitest run"
+    "test": "vitest run --exclude 'templates/**'"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.7",

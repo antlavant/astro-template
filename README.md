@@ -37,14 +37,15 @@ cd YOUR_NEW_REPO
 pnpm install
 ```
 
-### 3. Add your GitHub token (optional)
+### 3. Sign in to GitHub (optional)
 
-If you want the script to create a GitHub repo automatically:
+If you want the script to create a GitHub repo automatically, sign in with the GitHub CLI:
 
 ```bash
-cp .env.example .env
-# Open .env and set GITHUB_TOKEN=your_personal_access_token_here
+gh auth login
 ```
+
+Or put a token in `.env` (`cp .env.example .env`, then set `GITHUB_TOKEN`). Setup checks the token with GitHub before it starts. If the `.env` token is rejected, it falls back to your `gh` login and tells you.
 
 ### 4. Run the setup script
 
@@ -59,15 +60,15 @@ The script will walk you through:
 3. Project description (150 characters at most)
 4. Project docs: CLAUDE.md, projects-to-do, brand guidelines, tone of voice with writing rules, universal-variables.json
 5. Spelling convention (US or UK English), if you picked tone of voice
-6. Hosting provider (Netlify, Cloudflare Workers, or none). Cloudflare sites are static unless you say they need server code.
+6. Hosting provider (Netlify, Cloudflare Workers, or none). Cloudflare sites are static unless you say they need server code. If a live site already uses the domain, say so: setup then keeps the domain off the project until launch.
 7. Optional features (React, GSAP, Chart.js, Stripe, etc.)
-8. Analytics and monitoring (GA4, GTM, PostHog, Sentry)
+8. Analytics and monitoring (GA4, GTM, PostHog, Sentry), with the GA4 or GTM ID if you have it
 9. emdash CMS setup
 10. Output method (GitHub repo or local scaffold)
 
 Package versions are looked up when you run setup: each one gets its newest release that works with the rest.
 
-After confirmation, the script scaffolds the project, installs the right packages, and, if you chose GitHub, pushes it to a new repo.
+After confirmation, the script scaffolds the project and runs `pnpm install`, so the first commit includes `pnpm-lock.yaml` and Cloudflare or Netlify can build it straight away. If you chose GitHub, it then pushes to a new repo. Setup stops early if Node is older than 22.23.4.
 
 ### Or skip the prompts
 
@@ -77,7 +78,7 @@ Put the answers in a JSON file (copy `answers.example.json`) and run:
 node setup.js --answers my-answers.json
 ```
 
-This is what the `/new-site` Claude Code skill uses: Claude asks the questions in conversation, writes the file, and runs setup. Setup won't write into a folder that already has files in it.
+This is what the `/new-site` Claude Code skill uses: Claude asks the questions in conversation, writes the file, and runs setup. Set `replacesLiveSite` to `true` when the domain already has a live site. Setup won't write into a folder that already has files in it.
 
 ---
 

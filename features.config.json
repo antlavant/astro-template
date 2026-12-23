@@ -207,7 +207,7 @@
     {
       "id": "analytics-ga",
       "label": "Google Analytics (GA4)",
-      "hint": "Injects the GA4 script tag into your base layout",
+      "hint": "Injects the GA4 script tag into your base layout. Skip it if GA4 runs through Tag Manager",
       "immutable": false,
       "analytics": true,
       "packages": [],
@@ -217,7 +217,7 @@
     {
       "id": "analytics-gtm",
       "label": "Google Tag Manager",
-      "hint": "Injects the GTM script tag into your base layout",
+      "hint": "Injects the GTM script tag into your base layout. GA4 can run inside it",
       "immutable": false,
       "analytics": true,
       "packages": [],
